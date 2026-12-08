@@ -1,0 +1,25 @@
+@import "tailwindcss";
+
+/*
+ * Base document styling consistent with the existing warm cream palette.
+ * Does not alter any component layout or classes inside src/App.tsx.
+ */
+html,
+body {
+  background-color: #FAF7F2;
+  color: #3D352E;
+  -webkit-font-smoothing: antialiased;
+}
+
+/*
+ * PWA Standalone-only enhancements.
+ * Scoped strictly to (display-mode: standalone) so normal iPhone Safari
+ * browser mode remains 100% identical to the original UI.
+ */
+@media all and (display-mode: standalone) {
+  html,
+  body {
+    overscroll-behavior-y: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+}
