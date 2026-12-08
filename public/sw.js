@@ -1,5 +1,5 @@
 // Bump CACHE_VERSION whenever you deploy a new build to cleanly evict old caches.
-const CACHE_VERSION = 'v1.0.0';
+const CACHE_VERSION = 'v1.0.2';
 const CACHE_PREFIX = 'fat-loss-dashboard-';
 const CACHE_NAME = `${CACHE_PREFIX}${CACHE_VERSION}`;
 

@@ -1,0 +1,7 @@
+name = "fat-loss-ai-api"
+main = "src/index.js"
+compatibility_date = "2025-01-01"
+
+[vars]
+ALLOWED_ORIGIN = "https://katherynechow.github.io"
+GEMINI_MODEL = "gemini-2.5-flash"
