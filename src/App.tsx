@@ -78,6 +78,30 @@ function getTorontoDateStr(dateObj = new Date()) {
 }
 
 /**
+ * Returns HH:MM (24-hour) strictly in America/Toronto timezone.
+ */
+function getTorontoTimeStr(dateObj = new Date()): string {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: APP_TIMEZONE,
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).formatToParts(dateObj);
+  const hh = parts.find((p) => p.type === 'hour')?.value || '08';
+  const mm = parts.find((p) => p.type === 'minute')?.value || '00';
+  return `${hh === '24' ? '00' : hh}:${mm}`;
+}
+
+/**
+ * Validates HH:MM 24-hour time string.
+ */
+function isValidTimeStr(timeStr: unknown): timeStr is string {
+  if (typeof timeStr !== 'string' || !/^\d{2}:\d{2}$/.test(timeStr)) return false;
+  const [h, m] = timeStr.split(':').map(Number);
+  return h >= 0 && h <= 23 && m >= 0 && m <= 59;
+}
+
+/**
  * Shifts a YYYY-MM-DD string by deltaDays safely without local timezone drift.
  */
 function shiftDateStr(dateStr, deltaDays) {
@@ -314,6 +338,7 @@ function createDefaultProfile() {
     targetSodiumMg: 2000,
     targetWaterMl: 2000,
     favoriteFoods: ['雞胸肉', '鮭魚', '希臘乳酪', '水煮蛋', '蝦仁', '毛豆', '地瓜'],
+    favoriteMealTemplates: [],
     // Apple Watch baselines strictly left null until user enters real data
     avgSteps: null,
     avgRestingEnergy: null,
@@ -354,10 +379,274 @@ function createEmptyDailySummary(dateStr) {
 }
 
 // ============================================================================
+// 3B. TYPESCRIPT DOMAIN INTERFACES (Preserving Exact DB_VERSION = 5 Schemas)
+// ============================================================================
+interface MealTemplateIngredient {
+  name: string;
+  brand: string;
+  portionValue: number;
+  portionUnit: string;
+  cookingMethod: string;
+  calories: number;
+  proteinG: number;
+  fatG: number;
+  carbsG: number;
+  fiberG: number;
+  sodiumMg: number;
+  oilAddedG: number;
+  seasonings: string;
+  riskTags: string[];
+}
+
+interface MealTemplate {
+  id: string;
+  name: string;
+  defaultMealType: string;
+  ingredients: MealTemplateIngredient[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface UserProfile {
+  id: string;
+  userId: string;
+  date?: string;
+  age: number;
+  biologicalSex: string;
+  heightCm: number;
+  referenceWeightKg: number;
+  weightRangeNote?: string;
+  targetWeightKg: number;
+  maintenanceMinKg?: number;
+  maintenanceMaxKg?: number;
+  targetDate?: string;
+  jobType?: string;
+  exerciseHabits?: string;
+  activityMultiplier?: number;
+  bmrKcal?: number;
+  tdeeKcal?: number;
+  calorieRangeMin?: number;
+  calorieRangeMax?: number;
+  targetCalories: number;
+  targetProteinG: number;
+  targetFatG: number;
+  targetCarbsG: number;
+  targetFiberG: number;
+  targetSodiumMg: number;
+  targetWaterMl: number;
+  favoriteFoods: string[];
+  favoriteMealTemplates: MealTemplate[];
+  avgSteps: number | null;
+  avgRestingEnergy: number | null;
+  avgActiveEnergy: number | null;
+  avgCycleLengthDays: number | null;
+  timezone?: string;
+  createdAt: string;
+  updatedAt: string;
+  [key: string]: any;
+}
+
+interface DailySummary {
+  id: string;
+  userId: string;
+  date: string;
+  totalCaloriesIn: number;
+  totalProteinG: number;
+  totalFatG: number;
+  totalCarbsG: number;
+  totalFiberG: number;
+  totalSodiumMg: number;
+  waterMl: number;
+  steps: number | null;
+  restingEnergyKcal: number | null;
+  activeEnergyKcal: number | null;
+  totalEnergyBurnedKcal: number | null;
+  energyBalanceKcal: number | null;
+  exerciseMinutes: number | null;
+  appleHealthSource: string | null;
+  appleHealthSyncedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface WeightRecord {
+  id: string;
+  userId: string;
+  date: string;
+  weightKg: number;
+  bodyFatPct: number | null;
+  waistCm: number | null;
+  hipCm: number | null;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface WaterLog {
+  id: string;
+  userId: string;
+  date: string;
+  amountMl: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface FoodItem {
+  id: string;
+  userId: string;
+  date: string;
+  mealType: string;
+  name: string;
+  brand?: string;
+  isIncluded: boolean;
+  portionValue: number;
+  portionUnit: string;
+  cookingMethod: string;
+  seasonings?: string;
+  calories: number;
+  proteinG: number;
+  fatG: number;
+  carbsG: number;
+  fiberG: number;
+  sodiumMg: number;
+  oilAddedG: number;
+  riskTags: string[];
+  photoDataUrl?: string | null;
+  isEstimated?: boolean;
+  uncertaintyNote?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface ActivityRecord {
+  id: string;
+  userId: string;
+  date: string;
+  startTime?: string;
+  workoutType: string;
+  durationMin: number;
+  distanceKm: number | null;
+  inclinePct: number | null;
+  speedMph: number | null;
+  activeCaloriesKcal: number | null;
+  countedInAppleHealth: boolean;
+  source?: string;
+  importedAt?: string;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface AppleHealthDaily {
+  id: string;
+  userId: string;
+  date: string;
+  steps: number | null;
+  restingEnergyKcal: number | null;
+  activeEnergyKcal: number | null;
+  totalEnergyBurnedKcal: number | null;
+  exerciseMinutes: number | null;
+  source: string;
+  sourceDetails: string[];
+  sourceBreakdown: Record<string, any> | null;
+  importedAt?: string;
+  importHash?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface CycleRecord {
+  id: string;
+  userId: string;
+  startDate: string;
+  endDate: string | null;
+  flowIntensity: string | null;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface DailySymptom {
+  id: string;
+  userId: string;
+  date: string;
+  bloating: number | null;
+  waterRetention: number | null;
+  constipation: number | null;
+  breastTenderness: number | null;
+  fatigue: number | null;
+  mood: number | null;
+  sleepHours: number | null;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface WeeklyReview {
+  id: string;
+  userId: string;
+  weekStartDate: string;
+  weekEndDate: string;
+  cycleTrackingConfirmedComplete: boolean;
+  checkIn: any;
+  actionPlan: any[];
+  snapshot: any;
+  generatedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+type BristolStoolType = 1 | 2 | 3 | 4 | 5 | 6 | 7;
+
+interface BowelMovement {
+  id: string;
+  userId: string;
+  date: string;
+  time: string;
+  timestamp: number;
+  bristolType: BristolStoolType | null;
+  stoolColor: string | null;
+  symptoms: string[];
+  notes: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface BowelDailyAnalysisResult {
+  dailySummary: string;
+  stoolHealthAssessment: string;
+  possibleFactors: string;
+  practicalSuggestions: string[];
+  warningSigns: {
+    hasWarning: boolean;
+    severity: 'none' | 'attention' | 'urgent';
+    message: string;
+    items: string[];
+  };
+  overallAssessment: {
+    looksNormal: string;
+    deservesAttention: string;
+    monitorNextDays: string;
+  };
+}
+
+interface BowelDailyAnalysis {
+  id: string;
+  userId: string;
+  date: string;
+  analysis: BowelDailyAnalysisResult;
+  generatedAt: string;
+  recordFingerprint: string;
+  status: 'current' | 'outdated';
+  createdAt: string;
+  updatedAt: string;
+}
+
+// ============================================================================
 // 4. DATA ACCESS LAYER (DAL) — IndexedDB Implementation (Supabase-Ready)
 // ============================================================================
 const DB_NAME = 'FatLossDashboardDB';
-const DB_VERSION = 5;
+const DB_VERSION = 6;
 const STORES = {
   PROFILE: 'profile',
   DAILY_SUMMARIES: 'daily_summaries',
@@ -369,23 +658,27 @@ const STORES = {
   CYCLE_RECORDS: 'cycle_records',
   DAILY_SYMPTOMS: 'daily_symptoms',
   WEEKLY_REVIEWS: 'weekly_reviews',
+  BOWEL_MOVEMENTS: 'bowel_movements',
+  BOWEL_DAILY_ANALYSES: 'bowel_daily_analyses',
 };
 
 class IndexedDBRepository {
+  private dbPromise: Promise<IDBDatabase> | null;
+
   constructor() {
     this.dbPromise = null;
   }
 
-  openDB() {
+  openDB(): Promise<IDBDatabase> {
     if (this.dbPromise) return this.dbPromise;
-    this.dbPromise = new Promise((resolve, reject) => {
+    this.dbPromise = new Promise<IDBDatabase>((resolve, reject) => {
       if (typeof indexedDB === 'undefined') {
         reject(new Error('此瀏覽器不支援 IndexedDB'));
         return;
       }
       const request = indexedDB.open(DB_NAME, DB_VERSION);
       request.onupgradeneeded = (event) => {
-        const db = event.target.result;
+        const db = (event.target as IDBOpenDBRequest).result;
         if (!db.objectStoreNames.contains(STORES.PROFILE)) {
           db.createObjectStore(STORES.PROFILE, { keyPath: 'id' });
         }
@@ -423,6 +716,14 @@ class IndexedDBRepository {
         if (!db.objectStoreNames.contains(STORES.WEEKLY_REVIEWS)) {
           db.createObjectStore(STORES.WEEKLY_REVIEWS, { keyPath: 'weekStartDate' });
         }
+        // Bowel Movement Tracker migration (v5 -> v6): add bowel_movements & bowel_daily_analyses without touching existing 10 stores
+        if (!db.objectStoreNames.contains(STORES.BOWEL_MOVEMENTS)) {
+          const bowelStore = db.createObjectStore(STORES.BOWEL_MOVEMENTS, { keyPath: 'id' });
+          bowelStore.createIndex('date', 'date', { unique: false });
+        }
+        if (!db.objectStoreNames.contains(STORES.BOWEL_DAILY_ANALYSES)) {
+          db.createObjectStore(STORES.BOWEL_DAILY_ANALYSES, { keyPath: 'date' });
+        }
       };
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
@@ -430,20 +731,24 @@ class IndexedDBRepository {
     return this.dbPromise;
   }
 
-  async _tx(storeName, mode, operation) {
+  async _tx<T = any>(
+    storeName: string,
+    mode: IDBTransactionMode,
+    operation: (store: IDBObjectStore) => IDBRequest<T> | void
+  ): Promise<T> {
     const db = await this.openDB();
-    return new Promise((resolve, reject) => {
+    return new Promise<T>((resolve, reject) => {
       const tx = db.transaction(storeName, mode);
       const store = tx.objectStore(storeName);
-      let result;
+      let result: T;
       let settled = false;
-      const fail = (err) => {
+      const fail = (err: any) => {
         if (!settled) {
           settled = true;
           reject(err || new Error('IndexedDB transaction failed'));
         }
       };
-      let req;
+      let req: IDBRequest<T> | void;
       try {
         req = operation(store);
       } catch (err) {
@@ -472,8 +777,8 @@ class IndexedDBRepository {
     });
   }
 
-  async getProfile() {
-    const existing = await this._tx(STORES.PROFILE, 'readonly', (s) => s.get('profile_main'));
+  async getProfile(): Promise<UserProfile> {
+    const existing = await this._tx<UserProfile | undefined>(STORES.PROFILE, 'readonly', (s) => s.get('profile_main'));
     if (existing) return existing;
     const defaultProfile = createDefaultProfile();
     await this.saveProfile(defaultProfile);
@@ -493,8 +798,8 @@ class IndexedDBRepository {
     return record;
   }
 
-  async getDailySummary(dateStr) {
-    const existing = await this._tx(STORES.DAILY_SUMMARIES, 'readonly', (s) => s.get(dateStr));
+  async getDailySummary(dateStr: string): Promise<DailySummary> {
+    const existing = await this._tx<DailySummary | undefined>(STORES.DAILY_SUMMARIES, 'readonly', (s) => s.get(dateStr));
     return existing || createEmptyDailySummary(dateStr);
   }
 
@@ -511,13 +816,13 @@ class IndexedDBRepository {
     return record;
   }
 
-  async getAllDailySummaries() {
-    const list = await this._tx(STORES.DAILY_SUMMARIES, 'readonly', (s) => s.getAll());
+  async getAllDailySummaries(): Promise<DailySummary[]> {
+    const list = await this._tx<DailySummary[]>(STORES.DAILY_SUMMARIES, 'readonly', (s) => s.getAll());
     return (list || []).sort((a, b) => a.date.localeCompare(b.date));
   }
 
-  async getWeightRecords() {
-    const list = await this._tx(STORES.WEIGHT_RECORDS, 'readonly', (s) => s.getAll());
+  async getWeightRecords(): Promise<WeightRecord[]> {
+    const list = await this._tx<WeightRecord[]>(STORES.WEIGHT_RECORDS, 'readonly', (s) => s.getAll());
     return (list || []).sort((a, b) => b.date.localeCompare(a.date));
   }
 
@@ -534,7 +839,7 @@ class IndexedDBRepository {
     const { weightKg, bodyFatPct, waistCm, hipCm } = validateWeightMeasurementFields(record);
 
     const now = new Date().toISOString();
-    const existing = await this._tx(STORES.WEIGHT_RECORDS, 'readonly', (s) => s.get(record.date));
+    const existing = await this._tx<WeightRecord | undefined>(STORES.WEIGHT_RECORDS, 'readonly', (s) => s.get(record.date));
     const finalRecord = {
       id: existing?.id || generateId('wt'),
       userId: DEFAULT_USER_ID,
@@ -555,7 +860,7 @@ class IndexedDBRepository {
     await this._tx(STORES.WEIGHT_RECORDS, 'readwrite', (s) => s.delete(dateStr));
   }
 
-  async addWaterLog({ date, amountMl }) {
+  async addWaterLog({ date, amountMl }): Promise<{ log: WaterLog | null; summary: DailySummary }> {
     const delta = Number(amountMl);
     if (!Number.isFinite(delta) || delta === 0) {
       const current = await this.getDailySummary(date);
@@ -563,7 +868,7 @@ class IndexedDBRepository {
     }
 
     const db = await this.openDB();
-    return new Promise((resolve, reject) => {
+    return new Promise<{ log: WaterLog | null; summary: DailySummary }>((resolve, reject) => {
       const tx = db.transaction([STORES.WATER_LOGS, STORES.DAILY_SUMMARIES], 'readwrite');
       const summaryStore = tx.objectStore(STORES.DAILY_SUMMARIES);
       const waterStore = tx.objectStore(STORES.WATER_LOGS);
@@ -636,9 +941,9 @@ class IndexedDBRepository {
     });
   }
 
-  async getWaterLogsByDate(dateStr) {
+  async getWaterLogsByDate(dateStr: string): Promise<WaterLog[]> {
     const db = await this.openDB();
-    return new Promise((resolve, reject) => {
+    return new Promise<WaterLog[]>((resolve, reject) => {
       const tx = db.transaction(STORES.WATER_LOGS, 'readonly');
       const index = tx.objectStore(STORES.WATER_LOGS).index('date');
       const req = index.getAll(dateStr);
@@ -648,14 +953,14 @@ class IndexedDBRepository {
   }
 
   // --- Phase 2: Food Items DAL & Central Recalculation ---
-  async getAllFoodItems() {
-    const list = await this._tx(STORES.FOOD_ITEMS, 'readonly', (s) => s.getAll());
+  async getAllFoodItems(): Promise<FoodItem[]> {
+    const list = await this._tx<FoodItem[]>(STORES.FOOD_ITEMS, 'readonly', (s) => s.getAll());
     return (list || []).sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''));
   }
 
-  async getFoodItemsByDate(dateStr) {
+  async getFoodItemsByDate(dateStr: string): Promise<FoodItem[]> {
     const db = await this.openDB();
-    return new Promise((resolve, reject) => {
+    return new Promise<FoodItem[]>((resolve, reject) => {
       const tx = db.transaction(STORES.FOOD_ITEMS, 'readonly');
       const index = tx.objectStore(STORES.FOOD_ITEMS).index('date');
       const req = index.getAll(dateStr);
@@ -707,9 +1012,9 @@ class IndexedDBRepository {
     };
   }
 
-  async _mutateFoodAndRecalculate(dateStr, mutateFn) {
+  async _mutateFoodAndRecalculate(dateStr: string, mutateFn: any): Promise<DailySummary> {
     const db = await this.openDB();
-    return new Promise((resolve, reject) => {
+    return new Promise<DailySummary>((resolve, reject) => {
       const tx = db.transaction([STORES.FOOD_ITEMS, STORES.DAILY_SUMMARIES], 'readwrite');
       const foodStore = tx.objectStore(STORES.FOOD_ITEMS);
       const summaryStore = tx.objectStore(STORES.DAILY_SUMMARIES);
@@ -827,6 +1132,161 @@ class IndexedDBRepository {
     return { summary };
   }
 
+  /**
+   * Atomically validates and inserts multiple food items for a single date, then
+   * recalculates daily_summaries once inside ONE IndexedDB readwrite transaction.
+   * If any validation or write fails, the transaction is aborted so zero records are saved.
+   */
+  async bulkInsertFoodItemsAndRecalculate(
+    items: any[],
+    dateStr: string
+  ): Promise<{ items: FoodItem[]; summary: DailySummary }> {
+    if (!isValidCalendarDate(dateStr)) {
+      throw new Error(`無效的飲食日期 (${dateStr})，已中止批次寫入。`);
+    }
+    if (!Array.isArray(items) || items.length === 0) {
+      throw new Error('餐單沒有可寫入的食材項目。');
+    }
+
+    // 1. Validate & build all complete food records BEFORE opening any IndexedDB transaction
+    const now = new Date().toISOString();
+    const records = items.map((item, idx) => {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) {
+        throw new Error(`第 ${idx + 1} 項食材格式無效，已中止寫入。`);
+      }
+      if (typeof item.name !== 'string' || !item.name.trim()) {
+        throw new Error(`第 ${idx + 1} 項食材缺少有效名稱，已中止寫入。`);
+      }
+      const labelPrefix = `第 ${idx + 1} 項「${item.name.trim()}」`;
+      return {
+        ...item,
+        id: generateId('food'),
+        userId: item.userId || DEFAULT_USER_ID,
+        date: dateStr,
+        name: item.name.trim(),
+        brand: typeof item.brand === 'string' ? item.brand.trim() : '',
+        isIncluded: item.isIncluded !== false,
+        portionValue: parseStrictFiniteNumber(item.portionValue, `${labelPrefix} 份量`, {
+          min: 0,
+          allowZero: false,
+        }),
+        portionUnit:
+          typeof item.portionUnit === 'string' && item.portionUnit.trim()
+            ? item.portionUnit.trim()
+            : 'g',
+        cookingMethod: item.cookingMethod || '生食',
+        seasonings: typeof item.seasonings === 'string' ? item.seasonings.trim() : '',
+        calories: parseStrictFiniteNumber(item.calories, `${labelPrefix} 熱量`, { min: 0 }),
+        proteinG: parseStrictFiniteNumber(item.proteinG, `${labelPrefix} 蛋白質`, { min: 0 }),
+        fatG: parseStrictFiniteNumber(item.fatG, `${labelPrefix} 脂肪`, { min: 0 }),
+        carbsG: parseStrictFiniteNumber(item.carbsG, `${labelPrefix} 碳水化合物`, { min: 0 }),
+        fiberG: parseStrictFiniteNumber(item.fiberG ?? 0, `${labelPrefix} 膳食纖維`, { min: 0 }),
+        sodiumMg: parseStrictFiniteNumber(item.sodiumMg ?? 0, `${labelPrefix} 鈉含量`, { min: 0 }),
+        oilAddedG: parseStrictFiniteNumber(item.oilAddedG ?? 0, `${labelPrefix} 額外用油`, {
+          min: 0,
+        }),
+        riskTags: Array.isArray(item.riskTags) ? [...item.riskTags] : [],
+        photoDataUrl: item.photoDataUrl ?? null,
+        isEstimated: Boolean(item.isEstimated),
+        uncertaintyNote: typeof item.uncertaintyNote === 'string' ? item.uncertaintyNote : '',
+        createdAt: now,
+        updatedAt: now,
+      };
+    });
+
+    // 2. Single atomic readwrite transaction across food_items & daily_summaries
+    const db = await this.openDB();
+    return new Promise<{ items: FoodItem[]; summary: DailySummary }>((resolve, reject) => {
+      const tx = db.transaction([STORES.FOOD_ITEMS, STORES.DAILY_SUMMARIES], 'readwrite');
+      const foodStore = tx.objectStore(STORES.FOOD_ITEMS);
+      const summaryStore = tx.objectStore(STORES.DAILY_SUMMARIES);
+
+      let savedSummary = null;
+      let settled = false;
+
+      const abortAndFail = (err) => {
+        if (settled) return;
+        settled = true;
+        try {
+          tx.abort();
+        } catch {
+          // ignore if transaction already aborted/finished
+        }
+        reject(err || new Error('批次寫入餐單失敗，已取消整筆交易，未儲存任何食材。'));
+      };
+
+      tx.oncomplete = () => {
+        if (!settled) {
+          settled = true;
+          resolve({ items: records, summary: savedSummary });
+        }
+      };
+      tx.onerror = () => abortAndFail(tx.error);
+      tx.onabort = () => {
+        if (!settled) {
+          settled = true;
+          reject(tx.error || new Error('批次寫入餐單交易已中止，未儲存任何食材。'));
+        }
+      };
+
+      const recalculateOnce = () => {
+        const itemsReq = foodStore.index('date').getAll(dateStr);
+        const summaryReq = summaryStore.get(dateStr);
+        let itemsDone = false;
+        let summaryDone = false;
+        let allDateItems = [];
+        let existingSummary = null;
+
+        const finishSummary = () => {
+          if (!itemsDone || !summaryDone) return;
+          try {
+            const recalcNow = new Date().toISOString();
+            savedSummary = this._buildRecalculatedSummary(
+              existingSummary,
+              allDateItems,
+              dateStr,
+              recalcNow
+            );
+            const sumPutReq = summaryStore.put(savedSummary);
+            sumPutReq.onerror = () => abortAndFail(sumPutReq.error);
+          } catch (err) {
+            abortAndFail(err);
+          }
+        };
+
+        itemsReq.onerror = () => abortAndFail(itemsReq.error);
+        itemsReq.onsuccess = () => {
+          allDateItems = itemsReq.result || [];
+          itemsDone = true;
+          finishSummary();
+        };
+
+        summaryReq.onerror = () => abortAndFail(summaryReq.error);
+        summaryReq.onsuccess = () => {
+          existingSummary = summaryReq.result || null;
+          summaryDone = true;
+          finishSummary();
+        };
+      };
+
+      const insertNext = (idx) => {
+        if (idx >= records.length) {
+          recalculateOnce();
+          return;
+        }
+        try {
+          const putReq = foodStore.put(records[idx]);
+          putReq.onerror = () => abortAndFail(putReq.error);
+          putReq.onsuccess = () => insertNext(idx + 1);
+        } catch (err) {
+          abortAndFail(err);
+        }
+      };
+
+      insertNext(0);
+    });
+  }
+
   // --- Phase 3: Activity Records, Apple Health Daily & Energy Balance Engine ---
   _computeEnergyFields(existingSummary, appleHealthDaily, activityRecords) {
     const base = existingSummary || {};
@@ -905,8 +1365,8 @@ class IndexedDBRepository {
     };
   }
 
-  async getAllActivityRecords() {
-    const list = await this._tx(STORES.ACTIVITY_RECORDS, 'readonly', (s) => s.getAll());
+  async getAllActivityRecords(): Promise<ActivityRecord[]> {
+    const list = await this._tx<ActivityRecord[]>(STORES.ACTIVITY_RECORDS, 'readonly', (s) => s.getAll());
     return (list || []).sort((a, b) => {
       const dateCmp = b.date.localeCompare(a.date);
       if (dateCmp !== 0) return dateCmp;
@@ -914,14 +1374,17 @@ class IndexedDBRepository {
     });
   }
 
-  async getAllAppleHealthDaily() {
-    const list = await this._tx(STORES.APPLE_HEALTH_DAILY, 'readonly', (s) => s.getAll());
+  async getAllAppleHealthDaily(): Promise<AppleHealthDaily[]> {
+    const list = await this._tx<AppleHealthDaily[]>(STORES.APPLE_HEALTH_DAILY, 'readonly', (s) => s.getAll());
     return (list || []).sort((a, b) => b.date.localeCompare(a.date));
   }
 
-  async _mutateActivityAndRecalculate(datesInput, mutateFn) {
+  async _mutateActivityAndRecalculate(
+    datesInput: string | string[],
+    mutateFn: any
+  ): Promise<Record<string, DailySummary>> {
     const db = await this.openDB();
-    return new Promise((resolve, reject) => {
+    return new Promise<Record<string, DailySummary>>((resolve, reject) => {
       const tx = db.transaction(
         [STORES.ACTIVITY_RECORDS, STORES.APPLE_HEALTH_DAILY, STORES.DAILY_SUMMARIES],
         'readwrite'
@@ -1224,10 +1687,16 @@ class IndexedDBRepository {
       throw new Error('Apple Health 日期格式無效。');
     }
     const now = new Date().toISOString();
-    const sourceDetails = Array.isArray(dailyRecord.sourceDetails)
-      ? Array.from(new Set(dailyRecord.sourceDetails.map((s) => String(s).trim()).filter(Boolean)))
+    const sourceDetails: string[] = Array.isArray(dailyRecord.sourceDetails)
+      ? Array.from(
+          new Set<string>(
+            dailyRecord.sourceDetails
+              .map((s: unknown) => String(s).trim())
+              .filter((s: string) => s.length > 0)
+          )
+        )
       : [];
-    const finalRecord = {
+    const finalRecord: AppleHealthDaily = {
       id: dailyRecord.id || `ah_${dailyRecord.date}`,
       userId: dailyRecord.userId || DEFAULT_USER_ID,
       date: dailyRecord.date,
@@ -1267,7 +1736,9 @@ class IndexedDBRepository {
     return { record: finalRecord, summary: updatedSummaries[finalRecord.date], updatedSummaries };
   }
 
-  async importAppleHealthDailyBatch(records) {
+  async importAppleHealthDailyBatch(
+    records: any[]
+  ): Promise<{ importedCount: number; skippedDuplicateCount: number }> {
     if (!Array.isArray(records) || records.length === 0) {
       throw new Error('沒有可匯入的有效 Apple Health 紀錄。');
     }
@@ -1323,7 +1794,7 @@ class IndexedDBRepository {
     });
 
     const db = await this.openDB();
-    return new Promise((resolve, reject) => {
+    return new Promise<{ importedCount: number; skippedDuplicateCount: number }>((resolve, reject) => {
       const tx = db.transaction(
         [STORES.APPLE_HEALTH_DAILY, STORES.ACTIVITY_RECORDS, STORES.DAILY_SUMMARIES],
         'readwrite'
@@ -1478,8 +1949,8 @@ class IndexedDBRepository {
   }
 
   // --- Phase 4: Menstrual Cycle Records & Daily Symptoms DAL ---
-  async getAllCycleRecords() {
-    const list = await this._tx(STORES.CYCLE_RECORDS, 'readonly', (s) => s.getAll());
+  async getAllCycleRecords(): Promise<CycleRecord[]> {
+    const list = await this._tx<CycleRecord[]>(STORES.CYCLE_RECORDS, 'readonly', (s) => s.getAll());
     return (list || []).sort((a, b) => b.startDate.localeCompare(a.startDate));
   }
 
@@ -1528,7 +1999,7 @@ class IndexedDBRepository {
 
     // Single readwrite transaction: check duplicate startDate (excluding current record ID) before put
     const db = await this.openDB();
-    await new Promise((resolve, reject) => {
+    await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(STORES.CYCLE_RECORDS, 'readwrite');
       const store = tx.objectStore(STORES.CYCLE_RECORDS);
       let settled = false;
@@ -1577,8 +2048,8 @@ class IndexedDBRepository {
     await this._tx(STORES.CYCLE_RECORDS, 'readwrite', (s) => s.delete(id));
   }
 
-  async getAllDailySymptoms() {
-    const list = await this._tx(STORES.DAILY_SYMPTOMS, 'readonly', (s) => s.getAll());
+  async getAllDailySymptoms(): Promise<DailySymptom[]> {
+    const list = await this._tx<DailySymptom[]>(STORES.DAILY_SYMPTOMS, 'readonly', (s) => s.getAll());
     return (list || []).sort((a, b) => b.date.localeCompare(a.date));
   }
 
@@ -1616,7 +2087,7 @@ class IndexedDBRepository {
     }
 
     const now = new Date().toISOString();
-    const existing = await this._tx(STORES.DAILY_SYMPTOMS, 'readonly', (s) => s.get(record.date));
+    const existing = await this._tx<DailySymptom | undefined>(STORES.DAILY_SYMPTOMS, 'readonly', (s) => s.get(record.date));
     const finalRecord = {
       id: existing?.id || record.id || `sym_${record.date}`,
       userId: existing?.userId || record.userId || DEFAULT_USER_ID,
@@ -1641,8 +2112,8 @@ class IndexedDBRepository {
   }
 
   // --- Phase 6: Weekly Lifestyle Reviews & Check-ins DAL (1 record per Monday–Sunday week) ---
-  async getAllWeeklyReviews() {
-    const list = await this._tx(STORES.WEEKLY_REVIEWS, 'readonly', (s) => s.getAll());
+  async getAllWeeklyReviews(): Promise<WeeklyReview[]> {
+    const list = await this._tx<WeeklyReview[]>(STORES.WEEKLY_REVIEWS, 'readonly', (s) => s.getAll());
     return (list || []).sort((a, b) => b.weekStartDate.localeCompare(a.weekStartDate));
   }
 
@@ -1732,7 +2203,7 @@ class IndexedDBRepository {
       throw new Error('請選擇有效的週期日期。');
     }
     const normalizedMonday = getMondayOfWeek(record.weekStartDate);
-    const existing = await this._tx(STORES.WEEKLY_REVIEWS, 'readonly', (s) =>
+    const existing = await this._tx<WeeklyReview | undefined>(STORES.WEEKLY_REVIEWS, 'readonly', (s) =>
       s.get(normalizedMonday)
     );
     const finalRecord = this._normalizeWeeklyReviewRecord(
@@ -1748,6 +2219,98 @@ class IndexedDBRepository {
     await this._tx(STORES.WEEKLY_REVIEWS, 'readwrite', (s) => s.delete(normalizedMonday));
   }
 
+  // --- Bowel Movement Tracker DAL ---
+  _validateBristolType(val: unknown): BristolStoolType | null {
+    if (val === null || val === undefined || val === '') return null;
+    const num = Number(val);
+    if (!Number.isInteger(num) || num < 1 || num > 7) {
+      throw new Error('Bristol 糞便分類必須為 1 至 7 的整數。');
+    }
+    return num as BristolStoolType;
+  }
+
+  _buildBowelTimestamp(dateStr: string, timeStr: string): number {
+    const [y, m, d] = dateStr.split('-').map(Number);
+    const [hh, mm] = timeStr.split(':').map(Number);
+    return Date.UTC(y, m - 1, d, hh, mm, 0);
+  }
+
+  async getAllBowelMovements(): Promise<BowelMovement[]> {
+    const list = await this._tx<BowelMovement[]>(STORES.BOWEL_MOVEMENTS, 'readonly', (s) =>
+      s.getAll()
+    );
+    return (list || []).sort((a, b) => {
+      const dateCmp = a.date.localeCompare(b.date);
+      if (dateCmp !== 0) return dateCmp;
+      const timeCmp = a.time.localeCompare(b.time);
+      if (timeCmp !== 0) return timeCmp;
+      return (a.createdAt || '').localeCompare(b.createdAt || '');
+    });
+  }
+
+  async upsertBowelMovement(
+    record: Partial<BowelMovement> & { date: string; time: string }
+  ): Promise<BowelMovement> {
+    if (!record || !isValidCalendarDate(record.date)) {
+      throw new Error('請輸入有效的排便日期 (YYYY-MM-DD)。');
+    }
+    if (!isValidTimeStr(record.time)) {
+      throw new Error('請輸入有效的排便時間 (HH:MM)。');
+    }
+    const bristolType = this._validateBristolType(record.bristolType);
+    const stoolColor =
+      typeof record.stoolColor === 'string' && record.stoolColor.trim()
+        ? record.stoolColor.trim()
+        : null;
+    const symptoms: string[] = Array.isArray(record.symptoms)
+      ? Array.from(
+          new Set<string>(
+            record.symptoms
+              .map((s: unknown) => String(s).trim())
+              .filter((s: string) => s.length > 0)
+          )
+        )
+      : [];
+    const notes = typeof record.notes === 'string' ? record.notes.trim() : '';
+
+    const now = new Date().toISOString();
+    const recordId =
+      typeof record.id === 'string' && record.id.trim() ? record.id.trim() : generateId('bm');
+    const existing = await this._tx<BowelMovement | undefined>(
+      STORES.BOWEL_MOVEMENTS,
+      'readonly',
+      (s) => s.get(recordId)
+    );
+    const finalRecord: BowelMovement = {
+      id: recordId,
+      userId: existing?.userId || record.userId || DEFAULT_USER_ID,
+      date: record.date,
+      time: record.time,
+      timestamp: this._buildBowelTimestamp(record.date, record.time),
+      bristolType,
+      stoolColor,
+      symptoms,
+      notes,
+      createdAt: existing?.createdAt || record.createdAt || now,
+      updatedAt: now,
+    };
+    await this._tx(STORES.BOWEL_MOVEMENTS, 'readwrite', (s) => s.put(finalRecord));
+    return finalRecord;
+  }
+
+  async deleteBowelMovement(id: string): Promise<void> {
+    await this._tx(STORES.BOWEL_MOVEMENTS, 'readwrite', (s) => s.delete(id));
+  }
+
+  async getAllBowelDailyAnalyses(): Promise<BowelDailyAnalysis[]> {
+    const list = await this._tx<BowelDailyAnalysis[]>(
+      STORES.BOWEL_DAILY_ANALYSES,
+      'readonly',
+      (s) => s.getAll()
+    );
+    return (list || []).sort((a, b) => b.date.localeCompare(a.date));
+  }
+
   async exportAllData() {
     const [
       profile,
@@ -1760,20 +2323,24 @@ class IndexedDBRepository {
       cycleRecords,
       dailySymptoms,
       weeklyReviews,
+      bowelMovements,
+      bowelDailyAnalyses,
     ] = await Promise.all([
       this.getProfile(),
       this.getAllDailySummaries(),
       this.getWeightRecords(),
-      this._tx(STORES.WATER_LOGS, 'readonly', (s) => s.getAll()),
+      this._tx<WaterLog[]>(STORES.WATER_LOGS, 'readonly', (s) => s.getAll()),
       this.getAllFoodItems(),
       this.getAllActivityRecords(),
       this.getAllAppleHealthDaily(),
       this.getAllCycleRecords(),
       this.getAllDailySymptoms(),
       this.getAllWeeklyReviews(),
+      this.getAllBowelMovements(),
+      this.getAllBowelDailyAnalyses(),
     ]);
     return {
-      schemaVersion: 5,
+      schemaVersion: 6,
       exportedAt: new Date().toISOString(),
       timezone: APP_TIMEZONE,
       data: {
@@ -1787,6 +2354,8 @@ class IndexedDBRepository {
         cycleRecords: cycleRecords || [],
         dailySymptoms: dailySymptoms || [],
         weeklyReviews: weeklyReviews || [],
+        bowelMovements: bowelMovements || [],
+        bowelDailyAnalyses: bowelDailyAnalyses || [],
       },
     };
   }
@@ -1795,10 +2364,10 @@ class IndexedDBRepository {
     if (!payload || typeof payload !== 'object' || !payload.data || typeof payload.data !== 'object') {
       throw new Error('備份檔案格式不正確，缺少必要資料欄位。');
     }
-    const SUPPORTED_BACKUP_SCHEMA_VERSIONS = [2, 3, 4, 5];
+    const SUPPORTED_BACKUP_SCHEMA_VERSIONS = [2, 3, 4, 5, 6];
     if (!SUPPORTED_BACKUP_SCHEMA_VERSIONS.includes(payload.schemaVersion)) {
       throw new Error(
-        `不支援的備份檔案版本 (schemaVersion: ${payload.schemaVersion ?? '未知'})；目前僅支援 v2、v3、v4 或 v5 備份格式。`
+        `不支援的備份檔案版本 (schemaVersion: ${payload.schemaVersion ?? '未知'})；目前僅支援 v2、v3、v4、v5 或 v6 備份格式。`
       );
     }
 
@@ -1813,6 +2382,8 @@ class IndexedDBRepository {
       cycleRecords = [],
       dailySymptoms = [],
       weeklyReviews = [],
+      bowelMovements = [],
+      bowelDailyAnalyses = [],
     } = payload.data;
 
     if (!profile || typeof profile !== 'object' || Array.isArray(profile)) {
@@ -1845,6 +2416,12 @@ class IndexedDBRepository {
     if (!Array.isArray(weeklyReviews)) {
       throw new Error('備份檔案格式錯誤：weeklyReviews 必須為陣列。');
     }
+    if (!Array.isArray(bowelMovements)) {
+      throw new Error('備份檔案格式錯誤：bowelMovements 必須為陣列。');
+    }
+    if (!Array.isArray(bowelDailyAnalyses)) {
+      throw new Error('備份檔案格式錯誤：bowelDailyAnalyses 必須為陣列。');
+    }
 
     const now = new Date().toISOString();
 
@@ -1867,6 +2444,7 @@ class IndexedDBRepository {
       targetFiberG: parseStrictFiniteNumber(profile.targetFiberG, 'profile.targetFiberG', { min: 0 }),
       targetSodiumMg: parseStrictFiniteNumber(profile.targetSodiumMg, 'profile.targetSodiumMg', { min: 0 }),
       targetWaterMl: parseStrictFiniteNumber(profile.targetWaterMl, 'profile.targetWaterMl', { min: 0 }),
+      favoriteMealTemplates: normalizeMealTemplatesArray(profile.favoriteMealTemplates, now),
       createdAt: profile.createdAt || now,
       updatedAt: now,
     };
@@ -2134,10 +2712,70 @@ class IndexedDBRepository {
       return normalized;
     });
 
+    const validatedBowelMovements: BowelMovement[] = bowelMovements.map((bm, idx) => {
+      if (!bm || typeof bm !== 'object' || Array.isArray(bm)) {
+        throw new Error(`bowelMovements 第 ${idx + 1} 筆資料格式無效。`);
+      }
+      if (!isValidCalendarDate(bm.date)) {
+        throw new Error(`bowelMovements 第 ${idx + 1} 筆資料的日期 (${bm.date}) 無效。`);
+      }
+      if (!isValidTimeStr(bm.time)) {
+        throw new Error(`bowelMovements 第 ${idx + 1} 筆資料的時間 (${bm.time}) 無效。`);
+      }
+      const bristolType = this._validateBristolType(bm.bristolType);
+      const symptoms: string[] = Array.isArray(bm.symptoms)
+        ? Array.from(
+            new Set<string>(
+              bm.symptoms.map((s: unknown) => String(s).trim()).filter((s: string) => s.length > 0)
+            )
+          )
+        : [];
+      return {
+        id: typeof bm.id === 'string' && bm.id.trim() ? bm.id.trim() : generateId('bm'),
+        userId: bm.userId || DEFAULT_USER_ID,
+        date: bm.date,
+        time: bm.time,
+        timestamp:
+          typeof bm.timestamp === 'number' && Number.isFinite(bm.timestamp)
+            ? bm.timestamp
+            : this._buildBowelTimestamp(bm.date, bm.time),
+        bristolType,
+        stoolColor:
+          typeof bm.stoolColor === 'string' && bm.stoolColor.trim() ? bm.stoolColor.trim() : null,
+        symptoms,
+        notes: typeof bm.notes === 'string' ? bm.notes.trim() : '',
+        createdAt: bm.createdAt || now,
+        updatedAt: bm.updatedAt || now,
+      };
+    });
+
+    const validatedBowelAnalyses: BowelDailyAnalysis[] = bowelDailyAnalyses.map((ba, idx) => {
+      if (!ba || typeof ba !== 'object' || Array.isArray(ba)) {
+        throw new Error(`bowelDailyAnalyses 第 ${idx + 1} 筆資料格式無效。`);
+      }
+      if (!isValidCalendarDate(ba.date)) {
+        throw new Error(`bowelDailyAnalyses 第 ${idx + 1} 筆資料的日期 (${ba.date}) 無效。`);
+      }
+      if (!ba.analysis || typeof ba.analysis !== 'object') {
+        throw new Error(`bowelDailyAnalyses 第 ${idx + 1} 筆資料缺少有效分析內容。`);
+      }
+      return {
+        id: typeof ba.id === 'string' && ba.id.trim() ? ba.id.trim() : `bma_${ba.date}`,
+        userId: ba.userId || DEFAULT_USER_ID,
+        date: ba.date,
+        analysis: ba.analysis,
+        generatedAt: ba.generatedAt || now,
+        recordFingerprint: typeof ba.recordFingerprint === 'string' ? ba.recordFingerprint : '',
+        status: ba.status === 'outdated' ? 'outdated' : 'current',
+        createdAt: ba.createdAt || now,
+        updatedAt: ba.updatedAt || now,
+      };
+    });
+
     // Atomic single transaction across all stores: any error aborts & rolls back automatically
     const db = await this.openDB();
     const storeNames = Object.values(STORES);
-    await new Promise((resolve, reject) => {
+    await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(storeNames, 'readwrite');
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error || new Error('還原交易失敗，已自動復原原有資料。'));
@@ -2166,6 +2804,10 @@ class IndexedDBRepository {
         for (const sym of validatedSymptoms) symptomStore.put(sym);
         const weeklyStore = tx.objectStore(STORES.WEEKLY_REVIEWS);
         for (const rev of validatedWeeklyReviews) weeklyStore.put(rev);
+        const bowelStore = tx.objectStore(STORES.BOWEL_MOVEMENTS);
+        for (const bm of validatedBowelMovements) bowelStore.put(bm);
+        const bowelAnalysisStore = tx.objectStore(STORES.BOWEL_DAILY_ANALYSES);
+        for (const ba of validatedBowelAnalyses) bowelAnalysisStore.put(ba);
       } catch (err) {
         try {
           tx.abort();
@@ -2191,7 +2833,7 @@ class IndexedDBRepository {
   async resetAllData() {
     const db = await this.openDB();
     const storeNames = Object.values(STORES);
-    await new Promise((resolve, reject) => {
+    await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(storeNames, 'readwrite');
       let settled = false;
       const fail = (err) => {
@@ -2232,10 +2874,15 @@ const dataRepo = new IndexedDBRepository();
 // ============================================================================
 // 4B. IMAGE COMPRESSION & GEMINI VISION AI FOOD RECOGNITION
 // ============================================================================
-function compressImageToBase64(file, maxWidth = 800, quality = 0.72) {
-  return new Promise((resolve, reject) => {
+function compressImageToBase64(file: File, maxWidth = 800, quality = 0.72): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = (e) => {
+      const rawResult = e.target?.result;
+      if (typeof rawResult !== 'string') {
+        reject(new Error('圖片讀取格式無效'));
+        return;
+      }
       const img = new window.Image();
       img.onload = () => {
         const scale = Math.min(1, maxWidth / img.width);
@@ -2245,23 +2892,81 @@ function compressImageToBase64(file, maxWidth = 800, quality = 0.72) {
         canvas.width = w;
         canvas.height = h;
         const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          reject(new Error('無法初始化畫布'));
+          return;
+        }
         ctx.drawImage(img, 0, 0, w, h);
         const dataUrl = canvas.toDataURL('image/jpeg', quality);
         resolve(dataUrl);
       };
       img.onerror = reject;
-      img.src = e.target.result;
+      img.src = rawResult;
     };
     reader.onerror = reject;
     reader.readAsDataURL(file);
   });
 }
 
-// Backend API endpoint for Gemini Vision food analysis.
-// API keys MUST live only on the server (e.g., process.env.GEMINI_API_KEY in Next.js Route Handler / Serverless Function).
-const AI_FOOD_ANALYZE_ENDPOINT = '/api/analyze-food';
+// Backend API base URL for Gemini Vision food analysis (public URL only; NEVER store API keys in frontend).
+// API keys MUST live strictly on the server (e.g., Cloudflare Worker secret GEMINI_API_KEY).
+const API_BASE_URL = (
+  (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_API_BASE_URL) ||
+  ''
+)
+  .trim()
+  .replace(/\/+$/, '');
+
+const AI_FOOD_ANALYZE_ENDPOINT = API_BASE_URL ? `${API_BASE_URL}/api/analyze-food` : '';
+
+const BRISTOL_STOOL_TYPES: ReadonlyArray<{
+  type: BristolStoolType;
+  shortLabel: string;
+  description: string;
+  interpretation: string;
+  visual: string;
+}> = [
+  { type: 1, shortLabel: 'Type 1', description: '分離硬塊，如堅果狀', interpretation: '偏硬（較難排出）', visual: '●  ●  ●' },
+  { type: 2, shortLabel: 'Type 2', description: '香腸狀，但表面凹凸硬塊', interpretation: '偏硬', visual: '●●●' },
+  { type: 3, shortLabel: 'Type 3', description: '香腸狀，表面有裂紋', interpretation: '大致成形', visual: '▬▬▬' },
+  { type: 4, shortLabel: 'Type 4', description: '光滑柔軟的香腸或蛇狀', interpretation: '一般最理想', visual: '━━━' },
+  { type: 5, shortLabel: 'Type 5', description: '柔軟塊狀，邊緣清晰', interpretation: '偏軟', visual: '◐ ◐ ◐' },
+  { type: 6, shortLabel: 'Type 6', description: '蓬鬆糊狀，邊緣不規則', interpretation: '偏稀／軟糊', visual: '≈ ≈ ≈' },
+  { type: 7, shortLabel: 'Type 7', description: '完全水狀，無固體塊', interpretation: '水狀腹瀉', visual: '〰〰〰' },
+];
+
+const STOOL_COLOR_OPTIONS: ReadonlyArray<{ id: string; label: string; dotColor: string }> = [
+  { id: 'Brown', label: '啡色 Brown', dotColor: '#7C5438' },
+  { id: 'Light brown', label: '淺啡 Light brown', dotColor: '#B5895A' },
+  { id: 'Dark brown', label: '深啡 Dark brown', dotColor: '#4A3121' },
+  { id: 'Green', label: '綠色 Green', dotColor: '#6D8C54' },
+  { id: 'Yellow', label: '黃色 Yellow', dotColor: '#D6B04D' },
+  { id: 'Black', label: '黑色 Black', dotColor: '#262322' },
+  { id: 'Red', label: '紅色 Red', dotColor: '#C44536' },
+  { id: 'Pale / Clay-colored', label: '灰白 / 陶土色 Pale', dotColor: '#D4CFC7' },
+  { id: 'Other / Not sure', label: '其他 / 不確定', dotColor: '#A89F95' },
+];
+
+const BOWEL_SYMPTOM_OPTIONS: ReadonlyArray<{ id: string; label: string }> = [
+  { id: 'Normal / Easy to pass', label: '順暢正常' },
+  { id: 'Straining', label: '需要用力' },
+  { id: 'Urgency', label: '急迫感' },
+  { id: 'Incomplete evacuation', label: '排不乾淨感' },
+  { id: 'Abdominal pain', label: '腹痛' },
+  { id: 'Bloating', label: '腹脹' },
+  { id: 'Excessive gas', label: '排氣多' },
+  { id: 'Mucus', label: '黏液' },
+  { id: 'Visible blood', label: '可見血絲 / 血便' },
+  { id: 'Other', label: '其他' },
+];
 
 async function analyzeFoodPhotoWithGemini(dataUrl, userHint = '') {
+  if (!AI_FOOD_ANALYZE_ENDPOINT) {
+    throw new Error(
+      '尚未設定 AI 辨識後端服務（未設定 VITE_API_BASE_URL）。GitHub Pages 為靜態託管，需先部署後端 Worker。你仍可直接手動填寫營養素或使用「常用原型食物快選」。'
+    );
+  }
+
   const parts = typeof dataUrl === 'string' ? dataUrl.split(',') : [];
   const base64Data = parts[1];
   if (!base64Data) {
@@ -2281,7 +2986,7 @@ async function analyzeFoodPhotoWithGemini(dataUrl, userHint = '') {
     });
   } catch {
     throw new Error(
-      '尚未連線至後端 AI 辨識服務（/api/analyze-food）。你仍可直接手動填寫營養素或使用「常用原型食物快選」。'
+      '無法連線至 AI 辨識後端服務，請檢查網路或確認後端已部署。你仍可直接手動填寫營養素或使用「常用原型食物快選」。'
     );
   }
 
@@ -2296,11 +3001,14 @@ async function analyzeFoodPhotoWithGemini(dataUrl, userHint = '') {
         // ignore JSON parse error
       }
     }
-    if (response.status === 404 || response.status === 501 || response.status === 503) {
+    if (response.status === 404 || response.status === 405 || response.status === 501 || response.status === 503) {
       throw new Error(
         serverMsg ||
-          '後端 AI 辨識端點 (/api/analyze-food) 尚未設定或未啟用。你仍可使用手動輸入或「常用原型食物快選」。'
+          '後端 AI 辨識端點尚未設定或未啟用。你仍可使用手動輸入或「常用原型食物快選」。'
       );
+    }
+    if (response.status === 429) {
+      throw new Error(serverMsg || 'AI 辨識服務目前用量已達上限，請稍後再試或先手動輸入營養資訊。');
     }
     throw new Error(serverMsg || `AI 辨識服務錯誤 (${response.status})，請手動輸入營養資訊。`);
   }
@@ -2340,7 +3048,112 @@ const MEAL_CONFIG = [
 ];
 
 const COOKING_METHODS = ['水煮', '清蒸', '乾煎', '炒', '烤', '外食', '生食'];
-const PORTION_UNITS = ['g', '份', '顆', 'ml'];
+const PORTION_UNITS = ['g', '份', '顆', 'ml', 'pieces', 'scoop'];
+
+/**
+ * Validates and normalizes a single ingredient inside a Custom Meal Template
+ * using the exact same field model and numeric validation rules as food_items.
+ */
+function normalizeMealTemplateIngredient(ing, idx, prefix = 'ingredient') {
+  if (!ing || typeof ing !== 'object' || Array.isArray(ing)) {
+    throw new Error(`${prefix}[${idx + 1}] 格式無效。`);
+  }
+  if (typeof ing.name !== 'string' || !ing.name.trim()) {
+    throw new Error(`${prefix}[${idx + 1}] 缺少有效的食材名稱。`);
+  }
+  const unit =
+    typeof ing.portionUnit === 'string' && ing.portionUnit.trim()
+      ? ing.portionUnit.trim()
+      : 'g';
+  const method =
+    typeof ing.cookingMethod === 'string' && COOKING_METHODS.includes(ing.cookingMethod)
+      ? ing.cookingMethod
+      : '生食';
+  return {
+    name: ing.name.trim(),
+    brand: typeof ing.brand === 'string' ? ing.brand.trim() : '',
+    portionValue: parseStrictFiniteNumber(ing.portionValue, `${prefix}[${idx + 1}] 份量`, {
+      min: 0,
+      allowZero: false,
+    }),
+    portionUnit: unit,
+    cookingMethod: method,
+    calories: parseStrictFiniteNumber(ing.calories, `${prefix}[${idx + 1}] 熱量`, { min: 0 }),
+    proteinG: parseStrictFiniteNumber(ing.proteinG, `${prefix}[${idx + 1}] 蛋白質`, { min: 0 }),
+    fatG: parseStrictFiniteNumber(ing.fatG, `${prefix}[${idx + 1}] 脂肪`, { min: 0 }),
+    carbsG: parseStrictFiniteNumber(ing.carbsG, `${prefix}[${idx + 1}] 碳水`, { min: 0 }),
+    fiberG: parseStrictFiniteNumber(ing.fiberG ?? 0, `${prefix}[${idx + 1}] 膳食纖維`, { min: 0 }),
+    sodiumMg: parseStrictFiniteNumber(ing.sodiumMg ?? 0, `${prefix}[${idx + 1}] 鈉`, { min: 0 }),
+    oilAddedG: parseStrictFiniteNumber(ing.oilAddedG ?? 0, `${prefix}[${idx + 1}] 額外用油`, {
+      min: 0,
+    }),
+    seasonings: typeof ing.seasonings === 'string' ? ing.seasonings.trim() : '',
+    riskTags: Array.isArray(ing.riskTags)
+      ? ing.riskTags.filter((t) => RISK_TAG_OPTIONS.includes(t))
+      : [],
+  };
+}
+
+/**
+ * Validates favoriteMealTemplates on profile load or JSON backup restore.
+ * Missing/null/undefined defaults to [] for full v2/v3/v4/v5 backup compatibility.
+ */
+function normalizeMealTemplatesArray(rawTemplates, now = new Date().toISOString()) {
+  if (rawTemplates === undefined || rawTemplates === null) return [];
+  if (!Array.isArray(rawTemplates)) {
+    throw new Error('備份檔案格式錯誤：profile.favoriteMealTemplates 必須為陣列。');
+  }
+  const allowedMealTypes = ['breakfast', 'lunch', 'dinner', 'snacks', 'drinks'];
+  return rawTemplates.map((tpl, idx) => {
+    if (!tpl || typeof tpl !== 'object' || Array.isArray(tpl)) {
+      throw new Error(`favoriteMealTemplates 第 ${idx + 1} 筆資料格式無效。`);
+    }
+    if (typeof tpl.name !== 'string' || !tpl.name.trim()) {
+      throw new Error(`favoriteMealTemplates 第 ${idx + 1} 筆缺少餐單名稱。`);
+    }
+    if (!Array.isArray(tpl.ingredients) || tpl.ingredients.length === 0) {
+      throw new Error(`favoriteMealTemplates「${tpl.name}」至少需要包含 1 項食材。`);
+    }
+    return {
+      id: typeof tpl.id === 'string' && tpl.id.trim() ? tpl.id.trim() : generateId('meal_tpl'),
+      name: tpl.name.trim(),
+      defaultMealType: allowedMealTypes.includes(tpl.defaultMealType)
+        ? tpl.defaultMealType
+        : 'breakfast',
+      ingredients: tpl.ingredients.map((ing, i) =>
+        normalizeMealTemplateIngredient(ing, i, `餐單「${tpl.name.trim()}」食材`)
+      ),
+      createdAt: tpl.createdAt || now,
+      updatedAt: tpl.updatedAt || now,
+    };
+  });
+}
+
+/**
+ * Sums nutritional totals of a meal template using the exact same rounding rules
+ * as IndexedDBRepository._buildRecalculatedSummary.
+ */
+function computeMealTemplateTotals(ingredients) {
+  const totals = (ingredients || []).reduce(
+    (acc, item) => ({
+      calories: acc.calories + (Number(item.calories) || 0),
+      protein: acc.protein + (Number(item.proteinG) || 0),
+      fat: acc.fat + (Number(item.fatG) || 0),
+      carbs: acc.carbs + (Number(item.carbsG) || 0),
+      fiber: acc.fiber + (Number(item.fiberG) || 0),
+      sodium: acc.sodium + (Number(item.sodiumMg) || 0),
+    }),
+    { calories: 0, protein: 0, fat: 0, carbs: 0, fiber: 0, sodium: 0 }
+  );
+  return {
+    calories: Math.round(totals.calories),
+    proteinG: Math.round(totals.protein * 10) / 10,
+    fatG: Math.round(totals.fat * 10) / 10,
+    carbsG: Math.round(totals.carbs * 10) / 10,
+    fiberG: Math.round(totals.fiber * 10) / 10,
+    sodiumMg: Math.round(totals.sodium),
+  };
+}
 const RISK_TAG_OPTIONS = ['高鈉', '高油', '醃漬', '產氣', '高糖'];
 
 const WORKOUT_TYPES = [
@@ -2556,7 +3369,7 @@ function parseAppleHealthCsv(csvText) {
     );
   }
 
-  const byDate = {};
+  const byDate: Record<string, any> = {};
   const detectedMetrics = new Set();
   const warnings = [];
   const conflicts = [];
@@ -2595,7 +3408,7 @@ function parseAppleHealthCsv(csvText) {
 
     const seenKeys = new Set();
     // Group sums by date -> metric -> sourceName to avoid blindly summing duplicate sources
-    const perDateMetricSource = {};
+    const perDateMetricSource: Record<string, Record<string, Record<string, number>>> = {};
     const multiSourceWarned = new Set();
 
     for (let i = 1; i < parsedRows.length; i++) {
@@ -3040,6 +3853,13 @@ function computeWeightBloatingCorrelation({
   dailySummariesMap,
   allFoodItems,
   todayStr = getTorontoDateStr(),
+}: {
+  weightRecords: WeightRecord[];
+  dailySymptomsMap: Record<string, DailySymptom>;
+  cycleRecords: CycleRecord[];
+  dailySummariesMap: Record<string, DailySummary>;
+  allFoodItems: FoodItem[];
+  todayStr?: string;
 }) {
   const foodsByDate = {};
   for (const fi of allFoodItems || []) {
@@ -3512,7 +4332,7 @@ function computeWeeklyReviewSnapshot({
       : null;
 
   // 1. Food Diary (only days with at least one included food item)
-  const foodByDate = {};
+  const foodByDate: Record<string, { kcal: number; p: number; f: number; c: number; sodium: number }> = {};
   for (const fi of allFoodItems || []) {
     if (fi.isIncluded === false || !elapsedSet.has(fi.date)) continue;
     if (!foodByDate[fi.date]) {
@@ -3860,7 +4680,62 @@ function computeWeeklyLifestyleInsights({
 // ============================================================================
 // 5. CENTRAL STATE CONTEXT (Single Source of Truth)
 // ============================================================================
-const DashboardContext = createContext(null);
+interface DashboardContextValue {
+  todayStr: string;
+  selectedDate: string;
+  setSelectedDate: React.Dispatch<React.SetStateAction<string>>;
+  profile: UserProfile | null;
+  dailySummariesMap: Record<string, DailySummary>;
+  currentSummary: DailySummary;
+  weightRecords: WeightRecord[];
+  currentWeightRecord: WeightRecord | null;
+  allFoodItems: FoodItem[];
+  currentFoodItems: FoodItem[];
+  allActivityRecords: ActivityRecord[];
+  currentActivityRecords: ActivityRecord[];
+  appleHealthDailyMap: Record<string, AppleHealthDaily>;
+  currentAppleHealthDaily: AppleHealthDaily | null;
+  cycleRecords: CycleRecord[];
+  cycleAnalytics: ReturnType<typeof computeCycleAnalytics>;
+  dailySymptomsMap: Record<string, DailySymptom>;
+  currentDailySymptom: DailySymptom | null;
+  weeklyReviewsMap: Record<string, WeeklyReview>;
+  bowelMovements: BowelMovement[];
+  currentBowelMovements: BowelMovement[];
+  loading: boolean;
+  toast: { message: string; type: string; id: number } | null;
+  showToast: (message: string, type?: string) => void;
+  updateProfile: (newProfile: UserProfile) => Promise<UserProfile>;
+  adjustWater: (deltaMl: number) => Promise<void>;
+  saveWeight: (record: Partial<WeightRecord> & { date: string; weightKg: number }) => Promise<void>;
+  removeWeight: (dateStr: string) => Promise<void>;
+  saveFoodItem: (itemData: Partial<FoodItem>) => Promise<FoodItem>;
+  toggleFoodItem: (item: FoodItem) => Promise<void>;
+  removeFoodItem: (item: FoodItem) => Promise<void>;
+  saveMealTemplates: (nextTemplates: MealTemplate[], toastMsg?: string) => Promise<UserProfile | undefined>;
+  logMealTemplate: (template: MealTemplate, mealType: string, targetDate?: string) => Promise<void>;
+  saveActivityRecord: (recordData: Partial<ActivityRecord>) => Promise<ActivityRecord>;
+  removeActivityRecord: (record: ActivityRecord) => Promise<void>;
+  saveAppleHealthDaily: (dailyData: Partial<AppleHealthDaily>) => Promise<AppleHealthDaily>;
+  importAppleHealthCsvRecords: (
+    records: Array<Partial<AppleHealthDaily>>
+  ) => Promise<{ importedCount: number; skippedDuplicateCount: number }>;
+  saveCycleRecord: (recordData: Partial<CycleRecord>) => Promise<CycleRecord>;
+  removeCycleRecord: (id: string) => Promise<void>;
+  saveDailySymptom: (symptomData: Partial<DailySymptom>) => Promise<DailySymptom>;
+  removeDailySymptom: (dateStr: string) => Promise<void>;
+  saveWeeklyReview: (reviewData: Partial<WeeklyReview>, toastMsg?: string) => Promise<WeeklyReview>;
+  removeWeeklyReview: (weekStartDate: string) => Promise<void>;
+  saveBowelMovement: (
+    recordData: Partial<BowelMovement> & { date: string; time: string }
+  ) => Promise<BowelMovement>;
+  removeBowelMovement: (id: string) => Promise<void>;
+  exportBackup: () => Promise<void>;
+  importBackup: (file: File) => Promise<void>;
+  resetDatabase: () => Promise<void>;
+}
+
+const DashboardContext = createContext<DashboardContextValue | null>(null);
 
 function DashboardProvider({ children }) {
   const [todayStr, setTodayStr] = useState(() => getTorontoDateStr());
@@ -3894,17 +4769,18 @@ function DashboardProvider({ children }) {
       }
     };
   }, []);
-  const [profile, setProfile] = useState(null);
-  const [dailySummariesMap, setDailySummariesMap] = useState({});
-  const [weightRecords, setWeightRecords] = useState([]);
-  const [allFoodItems, setAllFoodItems] = useState([]);
-  const [allActivityRecords, setAllActivityRecords] = useState([]);
-  const [appleHealthDailyMap, setAppleHealthDailyMap] = useState({});
-  const [cycleRecords, setCycleRecords] = useState([]);
-  const [dailySymptomsMap, setDailySymptomsMap] = useState({});
-  const [weeklyReviewsMap, setWeeklyReviewsMap] = useState({});
-  const [loading, setLoading] = useState(true);
-  const [toast, setToast] = useState(null);
+  const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [dailySummariesMap, setDailySummariesMap] = useState<Record<string, DailySummary>>({});
+  const [weightRecords, setWeightRecords] = useState<WeightRecord[]>([]);
+  const [allFoodItems, setAllFoodItems] = useState<FoodItem[]>([]);
+  const [allActivityRecords, setAllActivityRecords] = useState<ActivityRecord[]>([]);
+  const [appleHealthDailyMap, setAppleHealthDailyMap] = useState<Record<string, AppleHealthDaily>>({});
+  const [cycleRecords, setCycleRecords] = useState<CycleRecord[]>([]);
+  const [dailySymptomsMap, setDailySymptomsMap] = useState<Record<string, DailySymptom>>({});
+  const [weeklyReviewsMap, setWeeklyReviewsMap] = useState<Record<string, WeeklyReview>>({});
+  const [bowelMovements, setBowelMovements] = useState<BowelMovement[]>([]);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [toast, setToast] = useState<{ message: string; type: string; id: number } | null>(null);
 
   const showToast = (message, type = 'success') => {
     setToast({ message, type, id: Date.now() });
@@ -3929,6 +4805,7 @@ function DashboardProvider({ children }) {
         cycles,
         symptoms,
         weeklyReviews,
+        bowels,
       ] = await Promise.all([
         dataRepo.getProfile(),
         dataRepo.getAllDailySummaries(),
@@ -3939,6 +4816,7 @@ function DashboardProvider({ children }) {
         dataRepo.getAllCycleRecords(),
         dataRepo.getAllDailySymptoms(),
         dataRepo.getAllWeeklyReviews(),
+        dataRepo.getAllBowelMovements(),
       ]);
       setProfile({
         ...createDefaultProfile(),
@@ -3946,6 +4824,9 @@ function DashboardProvider({ children }) {
         favoriteFoods: Array.isArray(prof.favoriteFoods)
           ? prof.favoriteFoods
           : createDefaultProfile().favoriteFoods,
+        favoriteMealTemplates: Array.isArray(prof.favoriteMealTemplates)
+          ? prof.favoriteMealTemplates
+          : [],
       });
       const map = {};
       for (const s of summaries) {
@@ -3971,6 +4852,7 @@ function DashboardProvider({ children }) {
         revMap[rev.weekStartDate] = rev;
       }
       setWeeklyReviewsMap(revMap);
+      setBowelMovements(bowels);
     } catch (err) {
       console.error('Failed to load IndexedDB:', err);
       showToast('讀取本地資料庫失敗，請檢查瀏覽器權限', 'error');
@@ -4006,6 +4888,12 @@ function DashboardProvider({ children }) {
   const currentDailySymptom = useMemo(() => {
     return dailySymptomsMap[selectedDate] || null;
   }, [dailySymptomsMap, selectedDate]);
+
+  const currentBowelMovements = useMemo(() => {
+    return bowelMovements
+      .filter((b) => b.date === selectedDate)
+      .sort((a, b) => a.time.localeCompare(b.time) || (a.createdAt || '').localeCompare(b.createdAt || ''));
+  }, [bowelMovements, selectedDate]);
 
   const cycleAnalytics = useMemo(() => computeCycleAnalytics(cycleRecords), [cycleRecords]);
 
@@ -4068,6 +4956,67 @@ function DashboardProvider({ children }) {
     setAllFoodItems((prev) => prev.filter((f) => f.id !== item.id));
     setDailySummariesMap((prev) => ({ ...prev, [item.date]: summary }));
     showToast(`已刪除「${item.name}」並重新計算`);
+  };
+
+  // --- Custom Meal Templates Actions (Stored in profile.favoriteMealTemplates; DB_VERSION stays 5) ---
+  const saveMealTemplates = async (nextTemplates, toastMsg) => {
+    if (!profile) return;
+    const normalized = normalizeMealTemplatesArray(nextTemplates);
+    const saved = await dataRepo.saveProfile({
+      ...profile,
+      favoriteMealTemplates: normalized,
+    });
+    setProfile(saved);
+    showToast(toastMsg || '已更新常用餐單');
+    return saved;
+  };
+
+  const logMealTemplate = async (template, mealType, targetDate = selectedDate) => {
+    if (!template || !Array.isArray(template.ingredients) || template.ingredients.length === 0) {
+      return;
+    }
+    const itemsToInsert = template.ingredients.map((ing) => ({
+      mealType,
+      name: ing.name,
+      brand: ing.brand || '',
+      portionValue: ing.portionValue,
+      portionUnit: ing.portionUnit || 'g',
+      cookingMethod: ing.cookingMethod || '生食',
+      oilAddedG: ing.oilAddedG ?? 0,
+      seasonings: ing.seasonings || '',
+      calories: ing.calories,
+      proteinG: ing.proteinG,
+      fatG: ing.fatG,
+      carbsG: ing.carbsG,
+      fiberG: ing.fiberG ?? 0,
+      sodiumMg: ing.sodiumMg ?? 0,
+      riskTags: Array.isArray(ing.riskTags) ? [...ing.riskTags] : [],
+      photoDataUrl: null,
+      isEstimated: false,
+      uncertaintyNote: '',
+    }));
+
+    try {
+      const { items: addedItems, summary: updatedSummary } =
+        await dataRepo.bulkInsertFoodItemsAndRecalculate(itemsToInsert, targetDate);
+
+      // Update React state ONLY after the single atomic IndexedDB transaction commits
+      setAllFoodItems((prev) => [...prev, ...addedItems]);
+      if (updatedSummary) {
+        setDailySummariesMap((prev) => ({ ...prev, [targetDate]: updatedSummary }));
+      }
+      const totals = computeMealTemplateTotals(addedItems);
+      showToast(
+        `已加入「${template.name}」（${addedItems.length} 項食材 · ${totals.calories} kcal · P ${totals.proteinG}g / F ${totals.fatG}g / C ${totals.carbsG}g）`
+      );
+    } catch (err) {
+      console.error('Atomic bulk meal template insert failed:', err);
+      showToast(
+        err?.message || '批次加入餐單失敗，交易已自動取消，未寫入任何食材紀錄。',
+        'error'
+      );
+      throw err;
+    }
   };
 
   // --- Phase 3 Activity & Apple Health Actions ---
@@ -4176,6 +5125,31 @@ function DashboardProvider({ children }) {
     showToast(`已刪除 ${monday} 週報紀錄`);
   };
 
+  // --- Bowel Movement Tracker Actions ---
+  const saveBowelMovement = async (
+    recordData: Partial<BowelMovement> & { date: string; time: string }
+  ): Promise<BowelMovement> => {
+    const record = await dataRepo.upsertBowelMovement(recordData);
+    setBowelMovements((prev) => {
+      const exists = prev.some((b) => b.id === record.id);
+      const next = exists ? prev.map((b) => (b.id === record.id ? record : b)) : [...prev, record];
+      return next.sort(
+        (a, b) =>
+          a.date.localeCompare(b.date) ||
+          a.time.localeCompare(b.time) ||
+          (a.createdAt || '').localeCompare(b.createdAt || '')
+      );
+    });
+    showToast(`已儲存 ${record.date} ${record.time} 排便紀錄`);
+    return record;
+  };
+
+  const removeBowelMovement = async (id: string): Promise<void> => {
+    await dataRepo.deleteBowelMovement(id);
+    setBowelMovements((prev) => prev.filter((b) => b.id !== id));
+    showToast('已刪除該筆排便紀錄');
+  };
+
   const exportBackup = async () => {
     const payload = await dataRepo.exportAllData();
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
@@ -4236,6 +5210,8 @@ function DashboardProvider({ children }) {
     dailySymptomsMap,
     currentDailySymptom,
     weeklyReviewsMap,
+    bowelMovements,
+    currentBowelMovements,
     loading,
     toast,
     showToast,
@@ -4246,6 +5222,8 @@ function DashboardProvider({ children }) {
     saveFoodItem,
     toggleFoodItem,
     removeFoodItem,
+    saveMealTemplates,
+    logMealTemplate,
     saveActivityRecord,
     removeActivityRecord,
     saveAppleHealthDaily,
@@ -4256,6 +5234,8 @@ function DashboardProvider({ children }) {
     removeDailySymptom,
     saveWeeklyReview,
     removeWeeklyReview,
+    saveBowelMovement,
+    removeBowelMovement,
     exportBackup,
     importBackup,
     resetDatabase,
@@ -4264,7 +5244,7 @@ function DashboardProvider({ children }) {
   return <DashboardContext.Provider value={value}>{children}</DashboardContext.Provider>;
 }
 
-function useDashboard() {
+function useDashboard(): DashboardContextValue {
   const ctx = useContext(DashboardContext);
   if (!ctx) throw new Error('useDashboard must be used within DashboardProvider');
   return ctx;
@@ -5061,12 +6041,14 @@ function FoodModal({ open, onClose, initialMealType, editingItem, selectedDate, 
     try {
       const res = await analyzeFoodPhotoWithGemini(photoDataUrl, aiHint);
       setName(res.name || '');
-      if (res.portionValue) setPortionValue(String(res.portionValue));
-      if (res.portionUnit && PORTION_UNITS.includes(res.portionUnit)) setPortionUnit(res.portionUnit);
+      if (res.portionValue != null) setPortionValue(String(res.portionValue));
+      const resolvedUnit = res.unit || res.portionUnit;
+      if (resolvedUnit && PORTION_UNITS.includes(resolvedUnit)) setPortionUnit(resolvedUnit);
       if (res.cookingMethod && COOKING_METHODS.includes(res.cookingMethod)) setCookingMethod(res.cookingMethod);
       if (res.estimatedOilG != null) setOilAddedG(String(res.estimatedOilG));
       if (res.seasonings) setSeasonings(res.seasonings);
-      setCalories(String(Math.round(res.calories || 0)));
+      const resolvedCalories = res.caloriesKcal ?? res.calories ?? 0;
+      setCalories(String(Math.round(resolvedCalories)));
       setProteinG(String(Math.round((res.proteinG || 0) * 10) / 10));
       setFatG(String(Math.round((res.fatG || 0) * 10) / 10));
       setCarbsG(String(Math.round((res.carbsG || 0) * 10) / 10));
@@ -5600,6 +6582,432 @@ function NextMealRecommendationCard({ profile, summary }) {
   );
 }
 
+function createEmptyIngredientRow() {
+  return {
+    _key: generateId('ing'),
+    name: '',
+    brand: '',
+    portionValue: '100',
+    portionUnit: 'g',
+    cookingMethod: '生食',
+    calories: '',
+    proteinG: '',
+    fatG: '',
+    carbsG: '',
+    fiberG: '0',
+    sodiumMg: '0',
+    oilAddedG: '0',
+    seasonings: '',
+    riskTags: [],
+  };
+}
+
+function MealTemplateModal({ open, onClose, editingTemplate, onSaveTemplate }) {
+  const [templateName, setTemplateName] = useState('');
+  const [defaultMealType, setDefaultMealType] = useState('breakfast');
+  const [rows, setRows] = useState([createEmptyIngredientRow()]);
+  const [formError, setFormError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    if (editingTemplate) {
+      setTemplateName(editingTemplate.name || '');
+      setDefaultMealType(editingTemplate.defaultMealType || 'breakfast');
+      setRows(
+        (editingTemplate.ingredients || []).map((ing) => ({
+          _key: generateId('ing'),
+          name: ing.name || '',
+          brand: ing.brand || '',
+          portionValue: String(ing.portionValue ?? '1'),
+          portionUnit: ing.portionUnit || 'g',
+          cookingMethod: ing.cookingMethod || '生食',
+          calories: String(ing.calories ?? ''),
+          proteinG: String(ing.proteinG ?? ''),
+          fatG: String(ing.fatG ?? ''),
+          carbsG: String(ing.carbsG ?? ''),
+          fiberG: String(ing.fiberG ?? '0'),
+          sodiumMg: String(ing.sodiumMg ?? '0'),
+          oilAddedG: String(ing.oilAddedG ?? '0'),
+          seasonings: ing.seasonings || '',
+          riskTags: Array.isArray(ing.riskTags) ? [...ing.riskTags] : [],
+        }))
+      );
+    } else {
+      setTemplateName('');
+      setDefaultMealType('breakfast');
+      setRows([createEmptyIngredientRow()]);
+    }
+    setFormError('');
+    setSubmitting(false);
+  }, [open, editingTemplate]);
+
+  if (!open) return null;
+
+  const liveTotals = computeMealTemplateTotals(rows);
+
+  const updateRow = (key, field, value) => {
+    setRows((prev) => prev.map((r) => (r._key === key ? { ...r, [field]: value } : r)));
+  };
+
+  const toggleRowRiskTag = (key, tag) => {
+    setRows((prev) =>
+      prev.map((r) => {
+        if (r._key !== key) return r;
+        const exists = r.riskTags.includes(tag);
+        return {
+          ...r,
+          riskTags: exists ? r.riskTags.filter((t) => t !== tag) : [...r.riskTags, tag],
+        };
+      })
+    );
+  };
+
+  const removeRow = (key) => {
+    setRows((prev) => (prev.length > 1 ? prev.filter((r) => r._key !== key) : prev));
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (submitting) return;
+    setFormError('');
+
+    if (!templateName.trim()) {
+      setFormError('請輸入餐單名稱。');
+      return;
+    }
+    if (rows.length === 0) {
+      setFormError('請至少加入 1 項食材。');
+      return;
+    }
+
+    let normalizedIngredients;
+    try {
+      normalizedIngredients = rows.map((r, idx) =>
+        normalizeMealTemplateIngredient(
+          {
+            ...r,
+            fiberG: r.fiberG === '' ? 0 : r.fiberG,
+            sodiumMg: r.sodiumMg === '' ? 0 : r.sodiumMg,
+            oilAddedG: r.oilAddedG === '' ? 0 : r.oilAddedG,
+          },
+          idx,
+          '食材'
+        )
+      );
+    } catch (err) {
+      setFormError(err.message || '請確認所有食材名稱與數值欄位格式正確。');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const now = new Date().toISOString();
+      await onSaveTemplate({
+        id: editingTemplate?.id || generateId('meal_template'),
+        name: templateName.trim(),
+        defaultMealType,
+        ingredients: normalizedIngredients,
+        createdAt: editingTemplate?.createdAt || now,
+        updatedAt: now,
+      });
+      onClose();
+    } catch (err) {
+      setFormError(err?.message || '儲存常用餐單失敗。');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 bg-[#FAF7F2] overflow-y-auto">
+      <div className="max-w-md mx-auto min-h-screen pb-12 px-4 pt-4">
+        <div className="flex items-center justify-between mb-3 sticky top-0 bg-[#FAF7F2]/95 backdrop-blur-xs py-2 z-10">
+          <h2 className="text-base font-bold text-[#3D352E]">
+            {editingTemplate ? '編輯常用餐單' : '新增常用餐單'}
+          </h2>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-2 rounded-full bg-white border border-[#EFE9E0] text-[#7D7066]"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="space-y-4">
+          {/* Template Metadata */}
+          <div className="bg-white rounded-3xl p-4 border border-[#EFE9E0] space-y-3">
+            <div>
+              <label className="block text-[11px] text-[#7D7066] mb-1">餐單名稱 *</label>
+              <input
+                type="text"
+                required
+                placeholder="例如：Katheryne's Yogurt Bowl"
+                value={templateName}
+                onChange={(e) => setTemplateName(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl bg-[#FAF7F2] border border-[#EFE9E0] text-xs"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] text-[#7D7066] mb-1">預設餐別</label>
+              <div className="grid grid-cols-5 gap-1">
+                {MEAL_CONFIG.map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setDefaultMealType(m.id)}
+                    className={`py-1.5 rounded-xl text-[11px] font-medium transition ${
+                      defaultMealType === m.id
+                        ? 'bg-[#5C4D42] text-[#FAF7F2]'
+                        : 'bg-[#FAF7F2] text-[#7D7066]'
+                    }`}
+                  >
+                    {m.title.split(' ')[1]}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Live Summed Totals Preview */}
+            <div className="bg-[#E9F0EA]/70 rounded-2xl p-3 text-[11px] text-[#4A5D4E] flex flex-col gap-0.5">
+              <div className="flex justify-between font-semibold">
+                <span>餐單合計（{rows.length} 項食材）</span>
+                <span>{liveTotals.calories} kcal</span>
+              </div>
+              <div className="flex justify-between text-[10px]">
+                <span>
+                  P {liveTotals.proteinG}g · F {liveTotals.fatG}g · C {liveTotals.carbsG}g
+                </span>
+                <span>
+                  纖 {liveTotals.fiberG}g · 鈉 {liveTotals.sodiumMg}mg
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Ingredient Rows */}
+          <div className="space-y-3">
+            {rows.map((row, idx) => (
+              <div
+                key={row._key}
+                className="bg-white rounded-3xl p-4 border border-[#EFE9E0] space-y-2.5"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-[#5C4D42]">食材 #{idx + 1}</span>
+                  {rows.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => removeRow(row._key)}
+                      className="text-[11px] text-[#9A8E84] hover:text-red-500 flex items-center gap-0.5"
+                    >
+                      <Trash2 className="w-3 h-3" /> 移除
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-[10px] text-[#7D7066] mb-0.5">食材名稱 *</label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="例如：Greek Yogurt"
+                      value={row.name}
+                      onChange={(e) => updateRow(row._key, 'name', e.target.value)}
+                      className="w-full px-2.5 py-1.5 rounded-xl bg-[#FAF7F2] border border-[#EFE9E0] text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-[#7D7066] mb-0.5">品牌（選填）</label>
+                    <input
+                      type="text"
+                      placeholder="例如：PC Optimum"
+                      value={row.brand}
+                      onChange={(e) => updateRow(row._key, 'brand', e.target.value)}
+                      className="w-full px-2.5 py-1.5 rounded-xl bg-[#FAF7F2] border border-[#EFE9E0] text-xs"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2">
+                  <div>
+                    <label className="block text-[10px] text-[#7D7066] mb-0.5">份量 *</label>
+                    <input
+                      type="number"
+                      step="0.1"
+                      required
+                      value={row.portionValue}
+                      onChange={(e) => updateRow(row._key, 'portionValue', e.target.value)}
+                      className="w-full px-2.5 py-1.5 rounded-xl bg-[#FAF7F2] border border-[#EFE9E0] text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-[#7D7066] mb-0.5">單位</label>
+                    <select
+                      value={row.portionUnit}
+                      onChange={(e) => updateRow(row._key, 'portionUnit', e.target.value)}
+                      className="w-full px-2 py-1.5 rounded-xl bg-[#FAF7F2] border border-[#EFE9E0] text-xs"
+                    >
+                      {PORTION_UNITS.map((u) => (
+                        <option key={u} value={u}>
+                          {u}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-[#7D7066] mb-0.5">烹調</label>
+                    <select
+                      value={row.cookingMethod}
+                      onChange={(e) => updateRow(row._key, 'cookingMethod', e.target.value)}
+                      className="w-full px-2 py-1.5 rounded-xl bg-[#FAF7F2] border border-[#EFE9E0] text-xs"
+                    >
+                      {COOKING_METHODS.map((c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-4 gap-1.5">
+                  <div>
+                    <label className="block text-[10px] text-[#7D7066] mb-0.5">熱量 *</label>
+                    <input
+                      type="number"
+                      step="1"
+                      required
+                      placeholder="kcal"
+                      value={row.calories}
+                      onChange={(e) => updateRow(row._key, 'calories', e.target.value)}
+                      className="w-full px-2 py-1.5 rounded-xl bg-[#FAF7F2] border border-[#EFE9E0] text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-[#7D7066] mb-0.5">蛋白 *</label>
+                    <input
+                      type="number"
+                      step="0.1"
+                      required
+                      placeholder="g"
+                      value={row.proteinG}
+                      onChange={(e) => updateRow(row._key, 'proteinG', e.target.value)}
+                      className="w-full px-2 py-1.5 rounded-xl bg-[#FAF7F2] border border-[#EFE9E0] text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-[#7D7066] mb-0.5">脂肪 *</label>
+                    <input
+                      type="number"
+                      step="0.1"
+                      required
+                      placeholder="g"
+                      value={row.fatG}
+                      onChange={(e) => updateRow(row._key, 'fatG', e.target.value)}
+                      className="w-full px-2 py-1.5 rounded-xl bg-[#FAF7F2] border border-[#EFE9E0] text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-[#7D7066] mb-0.5">碳水 *</label>
+                    <input
+                      type="number"
+                      step="0.1"
+                      required
+                      placeholder="g"
+                      value={row.carbsG}
+                      onChange={(e) => updateRow(row._key, 'carbsG', e.target.value)}
+                      className="w-full px-2 py-1.5 rounded-xl bg-[#FAF7F2] border border-[#EFE9E0] text-xs"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-3 gap-1.5">
+                  <div>
+                    <label className="block text-[10px] text-[#7D7066] mb-0.5">纖維 (g)</label>
+                    <input
+                      type="number"
+                      step="0.1"
+                      value={row.fiberG}
+                      onChange={(e) => updateRow(row._key, 'fiberG', e.target.value)}
+                      className="w-full px-2 py-1.5 rounded-xl bg-[#FAF7F2] border border-[#EFE9E0] text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-[#7D7066] mb-0.5">鈉 (mg)</label>
+                    <input
+                      type="number"
+                      step="1"
+                      value={row.sodiumMg}
+                      onChange={(e) => updateRow(row._key, 'sodiumMg', e.target.value)}
+                      className="w-full px-2 py-1.5 rounded-xl bg-[#FAF7F2] border border-[#EFE9E0] text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-[#7D7066] mb-0.5">用油 (g)</label>
+                    <input
+                      type="number"
+                      step="0.5"
+                      value={row.oilAddedG}
+                      onChange={(e) => updateRow(row._key, 'oilAddedG', e.target.value)}
+                      className="w-full px-2 py-1.5 rounded-xl bg-[#FAF7F2] border border-[#EFE9E0] text-xs"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-1 pt-0.5">
+                  {RISK_TAG_OPTIONS.map((tag) => {
+                    const active = row.riskTags.includes(tag);
+                    return (
+                      <button
+                        key={tag}
+                        type="button"
+                        onClick={() => toggleRowRiskTag(row._key, tag)}
+                        className={`px-2 py-0.5 rounded-full text-[10px] transition ${
+                          active
+                            ? 'bg-[#FDF4EB] text-[#B57B45] border border-[#E3A869]'
+                            : 'bg-[#FAF7F2] text-[#7D7066] border border-[#EFE9E0]'
+                        }`}
+                      >
+                        {tag}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+
+            <button
+              type="button"
+              onClick={() => setRows((prev) => [...prev, createEmptyIngredientRow()])}
+              className="w-full py-2.5 rounded-2xl bg-white border border-dashed border-[#8FA893] text-[#4A5D4E] text-xs font-semibold flex items-center justify-center gap-1"
+            >
+              <Plus className="w-3.5 h-3.5" /> 新增一項食材
+            </button>
+          </div>
+
+          {formError && (
+            <div className="bg-red-50 border border-red-200 rounded-2xl p-3 flex items-start gap-2 text-xs text-red-700">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{formError}</span>
+            </div>
+          )}
+
+          <button
+            type="submit"
+            disabled={submitting}
+            className="w-full py-3 rounded-2xl bg-[#8FA893] text-white text-sm font-semibold active:scale-[0.99] transition disabled:opacity-50"
+          >
+            {submitting ? '儲存中...' : editingTemplate ? '確認更新常用餐單' : '儲存常用餐單'}
+          </button>
+        </form>
+      </div>
+    </div>
+  );
+}
+
 function FoodTab() {
   const {
     todayStr,
@@ -5611,11 +7019,20 @@ function FoodTab() {
     saveFoodItem,
     toggleFoodItem,
     removeFoodItem,
+    saveMealTemplates,
+    logMealTemplate,
   } = useDashboard();
 
   const [modalOpen, setModalOpen] = useState(false);
   const [modalMealType, setModalMealType] = useState('lunch');
   const [editingItem, setEditingItem] = useState(null);
+
+  // Custom Meal Templates UI state
+  const [templateModalOpen, setTemplateModalOpen] = useState(false);
+  const [editingTemplate, setEditingTemplate] = useState(null);
+  const [quickLogTarget, setQuickLogTarget] = useState(null); // { template, mealType }
+  const [loggingTemplateId, setLoggingTemplateId] = useState(null);
+  const [confirmDeleteTplId, setConfirmDeleteTplId] = useState(null);
 
   if (!profile) return null;
 
@@ -5705,6 +7122,180 @@ function FoodTab() {
         >
           <Plus className="w-4 h-4 text-[#8FA893]" /> 手動 / 常用快選
         </button>
+      </div>
+
+      {/* Custom Meal Templates Section (我的常用餐單) */}
+      <div className="bg-white rounded-3xl p-4 border border-[#EFE9E0] shadow-xs space-y-3">
+        <div className="flex items-center justify-between">
+          <div>
+            <h3 className="text-sm font-semibold text-[#3D352E]">我的常用餐單</h3>
+            <p className="text-[10px] text-[#7D7066]">
+              建立固定餐點組合，一鍵展開為多筆獨立飲食紀錄
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setEditingTemplate(null);
+              setTemplateModalOpen(true);
+            }}
+            className="px-2.5 py-1.5 rounded-xl bg-[#E9F0EA] text-[#4A5D4E] text-xs font-semibold flex items-center gap-1 active:scale-95 transition"
+          >
+            <Plus className="w-3.5 h-3.5" /> 新增餐單
+          </button>
+        </div>
+
+        {(!profile.favoriteMealTemplates || profile.favoriteMealTemplates.length === 0) ? (
+          <p className="text-xs text-[#7D7066] text-center py-4 bg-[#FAF7F2] rounded-2xl">
+            尚未建立常用餐單。點擊右上角「新增餐單」即可建立你的常吃組合（例如早餐優格碗）。
+          </p>
+        ) : (
+          <div className="space-y-2.5">
+            {profile.favoriteMealTemplates.map((tpl) => {
+              const totals = computeMealTemplateTotals(tpl.ingredients);
+              const isPickerOpen = quickLogTarget?.template?.id === tpl.id;
+              const isDeleting = confirmDeleteTplId === tpl.id;
+              const isLogging = loggingTemplateId === tpl.id;
+              return (
+                <div
+                  key={tpl.id}
+                  className="bg-[#FAF7F2] rounded-2xl p-3 border border-[#EFE9E0] space-y-2"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-[#3D352E] truncate">{tpl.name}</p>
+                      <p className="text-[10px] text-[#7D7066] mt-0.5">
+                        {tpl.ingredients.length} 項食材 · {totals.calories} kcal · P {totals.proteinG}g / F{' '}
+                        {totals.fatG}g / C {totals.carbsG}g
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        disabled={Boolean(loggingTemplateId)}
+                        onClick={() => {
+                          setConfirmDeleteTplId(null);
+                          setQuickLogTarget(
+                            isPickerOpen
+                              ? null
+                              : { template: tpl, mealType: tpl.defaultMealType || 'breakfast' }
+                          );
+                        }}
+                        className="px-2.5 py-1.5 rounded-xl bg-[#8FA893] text-white text-[11px] font-semibold active:scale-95 transition disabled:opacity-50"
+                      >
+                        {isLogging ? '加入中...' : '一鍵加入'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingTemplate(tpl);
+                          setTemplateModalOpen(true);
+                        }}
+                        className="p-1.5 rounded-xl text-[#8FA893] hover:bg-white transition"
+                        aria-label="編輯餐單"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setQuickLogTarget(null);
+                          setConfirmDeleteTplId(isDeleting ? null : tpl.id);
+                        }}
+                        className="p-1.5 rounded-xl text-[#7D7066] hover:text-red-500 hover:bg-white transition"
+                        aria-label="刪除餐單"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Meal Category Picker for One-Tap Logging */}
+                  {isPickerOpen && (
+                    <div className="bg-white rounded-xl p-2.5 border border-[#EFE9E0] space-y-2">
+                      <p className="text-[10px] text-[#7D7066]">
+                        選擇要加入的餐別（日期：{selectedDate}）：
+                      </p>
+                      <div className="grid grid-cols-5 gap-1">
+                        {MEAL_CONFIG.map((m) => (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() =>
+                              setQuickLogTarget((prev) => (prev ? { ...prev, mealType: m.id } : null))
+                            }
+                            className={`py-1 rounded-lg text-[10px] font-medium transition ${
+                              quickLogTarget.mealType === m.id
+                                ? 'bg-[#5C4D42] text-[#FAF7F2]'
+                                : 'bg-[#FAF7F2] text-[#7D7066]'
+                            }`}
+                          >
+                            {m.title.split(' ')[1]}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="flex justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setQuickLogTarget(null)}
+                          className="px-2.5 py-1 rounded-lg bg-[#FAF7F2] text-[10px] text-[#7D7066]"
+                        >
+                          取消
+                        </button>
+                        <button
+                          type="button"
+                          disabled={Boolean(loggingTemplateId)}
+                          onClick={async () => {
+                            if (loggingTemplateId) return;
+                            setLoggingTemplateId(tpl.id);
+                            try {
+                              await logMealTemplate(tpl, quickLogTarget.mealType, selectedDate);
+                              setQuickLogTarget(null);
+                            } finally {
+                              setLoggingTemplateId(null);
+                            }
+                          }}
+                          className="px-3 py-1 rounded-lg bg-[#8FA893] text-white text-[10px] font-semibold disabled:opacity-50"
+                        >
+                          確認加入 {tpl.ingredients.length} 項食材
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Delete Confirmation */}
+                  {isDeleting && (
+                    <div className="bg-red-50 border border-red-100 rounded-xl p-2.5 flex items-center justify-between text-[11px]">
+                      <span className="text-red-700">刪除餐單？（不影響過去已記錄的飲食）</span>
+                      <div className="flex gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteTplId(null)}
+                          className="px-2 py-1 rounded-lg bg-white text-[#7D7066]"
+                        >
+                          取消
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const next = (profile.favoriteMealTemplates || []).filter(
+                              (t) => t.id !== tpl.id
+                            );
+                            await saveMealTemplates(next, `已刪除餐單「${tpl.name}」`);
+                            setConfirmDeleteTplId(null);
+                          }}
+                          className="px-2 py-1 rounded-lg bg-red-500 text-white font-medium"
+                        >
+                          確認刪除
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* 5 Meal Cards with Per-Meal Nutrition Analysis Table */}
@@ -5900,6 +7491,26 @@ function FoodTab() {
         editingItem={editingItem}
         selectedDate={selectedDate}
         onSave={saveFoodItem}
+      />
+
+      {/* Create / Edit Custom Meal Template Modal */}
+      <MealTemplateModal
+        open={templateModalOpen}
+        onClose={() => setTemplateModalOpen(false)}
+        editingTemplate={editingTemplate}
+        onSaveTemplate={async (tpl) => {
+          const existingList = Array.isArray(profile.favoriteMealTemplates)
+            ? profile.favoriteMealTemplates
+            : [];
+          const exists = existingList.some((x) => x.id === tpl.id);
+          const nextList = exists
+            ? existingList.map((x) => (x.id === tpl.id ? tpl : x))
+            : [...existingList, tpl];
+          await saveMealTemplates(
+            nextList,
+            exists ? `已更新常用餐單「${tpl.name}」` : `已儲存常用餐單「${tpl.name}」`
+          );
+        }}
       />
     </div>
   );
@@ -6907,6 +8518,263 @@ function CycleModal({ open, onClose, editingCycle, selectedDate, onSave }) {
   );
 }
 
+function BowelMovementModal({
+  open,
+  onClose,
+  editingRecord,
+  selectedDate,
+  onSave,
+}: {
+  open: boolean;
+  onClose: () => void;
+  editingRecord: BowelMovement | null;
+  selectedDate: string;
+  onSave: (record: Partial<BowelMovement> & { date: string; time: string }) => Promise<BowelMovement>;
+}) {
+  const [date, setDate] = useState<string>(selectedDate);
+  const [time, setTime] = useState<string>(() => getTorontoTimeStr());
+  const [bristolType, setBristolType] = useState<BristolStoolType | null>(null);
+  const [stoolColor, setStoolColor] = useState<string | null>(null);
+  const [symptoms, setSymptoms] = useState<string[]>([]);
+  const [notes, setNotes] = useState<string>('');
+  const [formError, setFormError] = useState<string>('');
+  const [submitting, setSubmitting] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!open) return;
+    if (editingRecord) {
+      setDate(editingRecord.date);
+      setTime(editingRecord.time);
+      setBristolType(editingRecord.bristolType);
+      setStoolColor(editingRecord.stoolColor);
+      setSymptoms(Array.isArray(editingRecord.symptoms) ? [...editingRecord.symptoms] : []);
+      setNotes(editingRecord.notes || '');
+    } else {
+      setDate(selectedDate);
+      setTime(getTorontoTimeStr());
+      setBristolType(null);
+      setStoolColor(null);
+      setSymptoms([]);
+      setNotes('');
+    }
+    setFormError('');
+    setSubmitting(false);
+  }, [open, editingRecord, selectedDate]);
+
+  if (!open) return null;
+
+  const toggleSymptom = (symId: string) => {
+    setSymptoms((prev) =>
+      prev.includes(symId) ? prev.filter((item) => item !== symId) : [...prev, symId]
+    );
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (submitting) return;
+    setFormError('');
+
+    if (!isValidCalendarDate(date)) {
+      setFormError('請選擇有效的排便日期 (YYYY-MM-DD)。');
+      return;
+    }
+    if (!isValidTimeStr(time)) {
+      setFormError('請選擇有效的排便時間 (HH:MM)。');
+      return;
+    }
+    if (bristolType !== null && (bristolType < 1 || bristolType > 7)) {
+      setFormError('Bristol 糞便分類必須為 1 至 7。');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      await onSave({
+        ...(editingRecord || {}),
+        date,
+        time,
+        bristolType,
+        stoolColor,
+        symptoms,
+        notes: notes.trim(),
+      });
+      onClose();
+    } catch (err: unknown) {
+      setFormError(err instanceof Error ? err.message : '儲存排便紀錄失敗，請稍後再試。');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 bg-[#FAF7F2] overflow-y-auto">
+      <div className="max-w-md mx-auto min-h-screen pb-10 px-4 pt-4">
+        <div className="flex items-center justify-between mb-3 sticky top-0 bg-[#FAF7F2]/95 backdrop-blur-xs py-2 z-10">
+          <h2 className="text-base font-bold text-[#3D352E]">
+            {editingRecord ? '編輯排便紀錄' : '記錄一次排便'}
+          </h2>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-2 rounded-full bg-white border border-[#EFE9E0] text-[#7D7066]"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="space-y-4">
+          {/* Date & Time */}
+          <div className="bg-white rounded-3xl p-4 border border-[#EFE9E0] space-y-3">
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-[11px] text-[#7D7066] mb-1">日期 *</label>
+                <input
+                  type="date"
+                  required
+                  value={date}
+                  onChange={(e) => setDate(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-[#FAF7F2] border border-[#EFE9E0] text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-[#7D7066] mb-1">時間 *</label>
+                <input
+                  type="time"
+                  required
+                  value={time}
+                  onChange={(e) => setTime(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-[#FAF7F2] border border-[#EFE9E0] text-xs"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Bristol Stool Chart (Types 1-7) */}
+          <div className="bg-white rounded-3xl p-4 border border-[#EFE9E0] space-y-2.5">
+            <div className="flex items-center justify-between">
+              <h3 className="text-xs font-semibold text-[#3D352E]">
+                Bristol 糞便分類（選填，再點一次可取消）
+              </h3>
+              <span className="text-[10px] text-[#7D7066]">
+                {bristolType ? `已選 Type ${bristolType}` : '未選擇'}
+              </span>
+            </div>
+            <div className="space-y-1.5">
+              {BRISTOL_STOOL_TYPES.map((item) => {
+                const active = bristolType === item.type;
+                return (
+                  <button
+                    key={item.type}
+                    type="button"
+                    onClick={() => setBristolType((prev) => (prev === item.type ? null : item.type))}
+                    className={`w-full text-left p-2.5 rounded-2xl border transition flex items-center justify-between gap-2 ${
+                      active
+                        ? 'bg-[#E9F0EA] border-[#8FA893] text-[#3D352E]'
+                        : 'bg-[#FAF7F2] border-[#EFE9E0] text-[#5C4D42]'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-xs font-bold">{item.shortLabel}</span>
+                        <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-white/80 text-[#5C6E5F]">
+                          {item.interpretation}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-[#7D7066] mt-0.5">{item.description}</p>
+                    </div>
+                    <span className="text-xs font-mono text-[#7D7066] shrink-0 tracking-widest">
+                      {item.visual}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Stool Color */}
+          <div className="bg-white rounded-3xl p-4 border border-[#EFE9E0] space-y-2.5">
+            <h3 className="text-xs font-semibold text-[#3D352E]">糞便顏色（選填）</h3>
+            <div className="grid grid-cols-3 gap-1.5">
+              {STOOL_COLOR_OPTIONS.map((opt) => {
+                const active = stoolColor === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setStoolColor((prev) => (prev === opt.id ? null : opt.id))}
+                    className={`px-2 py-2 rounded-xl text-[11px] border transition flex items-center gap-1.5 ${
+                      active
+                        ? 'bg-[#5C4D42] text-[#FAF7F2] border-[#5C4D42]'
+                        : 'bg-[#FAF7F2] text-[#5C4D42] border-[#EFE9E0]'
+                    }`}
+                  >
+                    <span
+                      className="w-2.5 h-2.5 rounded-full shrink-0 border border-black/15"
+                      style={{ backgroundColor: opt.dotColor }}
+                    />
+                    <span className="truncate">{opt.label.split(' ')[0]}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Bowel Symptoms (Multi-select) */}
+          <div className="bg-white rounded-3xl p-4 border border-[#EFE9E0] space-y-2.5">
+            <h3 className="text-xs font-semibold text-[#3D352E]">伴隨症狀（可多選，選填）</h3>
+            <div className="flex flex-wrap gap-1.5">
+              {BOWEL_SYMPTOM_OPTIONS.map((opt) => {
+                const active = symptoms.includes(opt.id);
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => toggleSymptom(opt.id)}
+                    className={`px-2.5 py-1.5 rounded-full text-[11px] border transition ${
+                      active
+                        ? 'bg-[#FDF4EB] text-[#B57B45] border-[#E3A869] font-medium'
+                        : 'bg-[#FAF7F2] text-[#7D7066] border-[#EFE9E0]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Optional Notes */}
+          <div className="bg-white rounded-3xl p-4 border border-[#EFE9E0] space-y-2">
+            <label className="block text-xs font-semibold text-[#3D352E]">備註（選填）</label>
+            <textarea
+              rows={2}
+              placeholder="例如：早餐後排便、昨晚吃了較多蔬果或辣食"
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              className="w-full px-3 py-2 rounded-xl bg-[#FAF7F2] border border-[#EFE9E0] text-xs resize-none"
+            />
+          </div>
+
+          {formError && (
+            <div className="bg-red-50 border border-red-200 rounded-2xl p-3 flex items-start gap-2 text-xs text-red-700">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{formError}</span>
+            </div>
+          )}
+
+          <button
+            type="submit"
+            disabled={submitting}
+            className="w-full py-3 rounded-2xl bg-[#8FA893] text-white text-sm font-semibold active:scale-[0.99] transition disabled:opacity-50"
+          >
+            {submitting ? '儲存中...' : editingRecord ? '確認更新排便紀錄' : '儲存排便紀錄'}
+          </button>
+        </form>
+      </div>
+    </div>
+  );
+}
+
 function CycleTab() {
   const {
     todayStr,
@@ -6925,9 +8793,20 @@ function CycleTab() {
     removeCycleRecord,
     saveDailySymptom,
     removeDailySymptom,
+    bowelMovements,
+    currentBowelMovements,
+    saveBowelMovement,
+    removeBowelMovement,
   } = useDashboard();
 
-  const [subTab, setSubTab] = useState('calendar'); // 'calendar' | 'symptoms' | 'correlation'
+  const [subTab, setSubTab] = useState('calendar'); // 'calendar' | 'symptoms' | 'bowel' | 'correlation'
+  const [bowelModalOpen, setBowelModalOpen] = useState<boolean>(false);
+  const [editingBowel, setEditingBowel] = useState<BowelMovement | null>(null);
+  const [confirmDeleteBowelId, setConfirmDeleteBowelId] = useState<string | null>(null);
+  const [bowelCalendarMonth, setBowelCalendarMonth] = useState<string>(() =>
+    selectedDate.slice(0, 7)
+  );
+  const bowelDailyDetailRef = useRef<HTMLDivElement | null>(null);
   const [calendarMonth, setCalendarMonth] = useState(() => selectedDate.slice(0, 7)); // YYYY-MM
   const [cycleModalOpen, setCycleModalOpen] = useState(false);
   const [editingCycle, setEditingCycle] = useState(null);
@@ -7068,10 +8947,13 @@ function CycleTab() {
     setSymError('');
     setSavingSym(true);
     try {
+      const parsedSleepHours = parseOptionalFiniteNumber(symDraft.sleepHours, '昨晚睡眠時數', {
+        min: 0,
+      });
       await saveDailySymptom({
         date: selectedDate,
         ...symDraft,
-        sleepHours: symDraft.sleepHours === '' ? null : symDraft.sleepHours,
+        sleepHours: parsedSleepHours,
       });
     } catch (err) {
       setSymError(err?.message || '儲存症狀失敗。');
@@ -7079,6 +8961,71 @@ function CycleTab() {
       setSavingSym(false);
     }
   };
+
+  useEffect(() => {
+    setConfirmDeleteBowelId(null);
+    setBowelCalendarMonth(selectedDate.slice(0, 7));
+  }, [selectedDate]);
+
+  const shiftBowelMonth = (delta: number) => {
+    const [y, m] = bowelCalendarMonth.split('-').map(Number);
+    const dt = new Date(Date.UTC(y, m - 1 + delta, 1));
+    setBowelCalendarMonth(
+      `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}`
+    );
+  };
+
+  const bowelMonthData = useMemo(() => {
+    const [y, m] = bowelCalendarMonth.split('-').map(Number);
+    const firstDayUtc = new Date(Date.UTC(y, m - 1, 1));
+    const startWeekday = firstDayUtc.getUTCDay(); // 0=Sun
+    const daysInMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    const monthPrefix = `${bowelCalendarMonth}-`;
+
+    const countByDate: Record<string, number> = {};
+    const bristolCounts: Record<number, number> = {};
+    let totalCount = 0;
+
+    for (const rec of bowelMovements) {
+      if (!rec.date.startsWith(monthPrefix)) continue;
+      countByDate[rec.date] = (countByDate[rec.date] || 0) + 1;
+      totalCount += 1;
+      if (rec.bristolType !== null) {
+        bristolCounts[rec.bristolType] = (bristolCounts[rec.bristolType] || 0) + 1;
+      }
+    }
+
+    const recordedDays = Object.keys(countByDate).length;
+    const avgPerRecordedDay =
+      recordedDays > 0 ? (totalCount / recordedDays).toFixed(1) : null;
+
+    const cells: Array<{ dateStr: string; day: number; count: number } | null> = [];
+    for (let i = 0; i < startWeekday; i++) cells.push(null);
+    for (let d = 1; d <= daysInMonth; d++) {
+      const ds = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      cells.push({
+        dateStr: ds,
+        day: d,
+        count: countByDate[ds] || 0,
+      });
+    }
+
+    const monthEn = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'UTC',
+      month: 'long',
+      year: 'numeric',
+    }).format(firstDayUtc);
+
+    return {
+      cells,
+      monthLabelZh: `${y} 年 ${m} 月`,
+      monthLabelEn: monthEn,
+      recordedDays,
+      totalCount,
+      avgPerRecordedDay,
+      bristolCounts,
+    };
+  }, [bowelCalendarMonth, bowelMovements]);
 
   // Cycle length lookup by startDate
   const lengthAfterStartMap = useMemo(() => {
@@ -7178,11 +9125,12 @@ function CycleTab() {
       </div>
 
       {/* Sub-tab Switcher */}
-      <div className="grid grid-cols-3 gap-1.5 bg-white p-1.5 rounded-2xl border border-[#EFE9E0]">
+      <div className="grid grid-cols-4 gap-1 bg-white p-1.5 rounded-2xl border border-[#EFE9E0]">
         {[
-          { id: 'calendar', label: '日曆與週期' },
+          { id: 'calendar', label: '日曆週期' },
           { id: 'symptoms', label: '每日症狀' },
-          { id: 'correlation', label: '體重與水腫關聯' },
+          { id: 'bowel', label: '排便紀錄' },
+          { id: 'correlation', label: '體重關聯' },
         ].map((t) => (
           <button
             key={t.id}
@@ -7510,6 +9458,492 @@ function CycleTab() {
         </div>
       )}
 
+      {/* SUB-TAB: BOWEL MOVEMENT TRACKER (100% LOCAL) */}
+      {subTab === 'bowel' && (
+        <div className="space-y-4">
+          {/* Monthly Bowel Movement Calendar & Statistics */}
+          <div className="bg-white rounded-3xl p-4 border border-[#EFE9E0] shadow-xs space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-[#3D352E]">
+                📅 月度排便回顧 · Monthly Bowel Review
+              </h3>
+              <span className="text-[10px] text-[#7D7066]">點擊日期查看明細</span>
+            </div>
+
+            <div className="flex items-center justify-between">
+              <button
+                type="button"
+                onClick={() => shiftBowelMonth(-1)}
+                className="p-1.5 rounded-full bg-[#FAF7F2] text-[#7D7066] active:scale-95 transition"
+                aria-label="上個月排便紀錄"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              <div className="text-center">
+                <p className="text-sm font-semibold text-[#3D352E]">
+                  {bowelMonthData.monthLabelZh}
+                </p>
+                <p className="text-[10px] text-[#7D7066]">{bowelMonthData.monthLabelEn}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => shiftBowelMonth(1)}
+                className="p-1.5 rounded-full bg-[#FAF7F2] text-[#7D7066] active:scale-95 transition"
+                aria-label="下個月排便紀錄"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-7 gap-1 text-center text-[10px] text-[#7D7066]">
+              {['日', '一', '二', '三', '四', '五', '六'].map((d) => (
+                <div key={d} className="py-1 font-medium">
+                  {d}
+                </div>
+              ))}
+              {bowelMonthData.cells.map((cell, idx) => {
+                if (!cell) return <div key={`bm_empty_${idx}`} />;
+                const isSelected = cell.dateStr === selectedDate;
+                const isToday = cell.dateStr === todayStr;
+                const hasRecord = cell.count > 0;
+                return (
+                  <button
+                    key={cell.dateStr}
+                    type="button"
+                    onClick={() => {
+                      setSelectedDate(cell.dateStr);
+                      setTimeout(() => {
+                        bowelDailyDetailRef.current?.scrollIntoView({
+                          behavior: 'smooth',
+                          block: 'nearest',
+                        });
+                      }, 40);
+                    }}
+                    className={`relative h-10 rounded-xl text-xs flex flex-col items-center justify-center transition active:scale-95 ${
+                      hasRecord
+                        ? 'bg-[#E9F0EA]/80 text-[#3D352E] font-semibold'
+                        : 'bg-[#FAF7F2]/60 text-[#5C4D42]'
+                    } ${isSelected ? 'ring-2 ring-[#5C4D42] bg-[#F3ECE4]' : ''} ${
+                      isToday && !isSelected ? 'ring-1 ring-[#8FA893]' : ''
+                    }`}
+                  >
+                    <span className="leading-none">{cell.day}</span>
+                    {cell.count === 1 && (
+                      <span
+                        className="w-1.5 h-1.5 rounded-full bg-[#8FA893] mt-1"
+                        aria-label="1 次排便"
+                      />
+                    )}
+                    {cell.count > 1 && (
+                      <span
+                        className="mt-0.5 px-1.5 py-0 rounded-full bg-[#8FA893] text-white text-[9px] font-bold leading-tight"
+                        aria-label={`${cell.count} 次排便`}
+                      >
+                        {cell.count}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3 pt-1 text-[10px] text-[#7D7066]">
+              <span className="flex items-center gap-1">
+                <span className="w-2 h-2 rounded-full bg-[#8FA893]" /> 1 次排便
+              </span>
+              <span className="flex items-center gap-1">
+                <span className="px-1.5 rounded-full bg-[#8FA893] text-white text-[9px] font-bold">
+                  2
+                </span>{' '}
+                多次排便
+              </span>
+              <span className="flex items-center gap-1">
+                <span className="w-3 h-3 rounded border-2 border-[#5C4D42]" /> 目前選取
+              </span>
+              <span className="flex items-center gap-1">
+                <span className="w-3 h-3 rounded border border-[#8FA893]" /> 今日
+              </span>
+            </div>
+
+            {/* Compact Monthly Statistics */}
+            <div className="pt-2 border-t border-[#EFE9E0] space-y-2.5">
+              <div className="grid grid-cols-3 gap-2 text-center">
+                <div className="bg-[#FAF7F2] rounded-2xl p-2.5">
+                  <p className="text-[10px] text-[#7D7066]">有紀錄日數</p>
+                  <p className="text-sm font-bold text-[#3D352E] mt-0.5">
+                    {bowelMonthData.recordedDays} 天
+                  </p>
+                </div>
+                <div className="bg-[#FAF7F2] rounded-2xl p-2.5">
+                  <p className="text-[10px] text-[#7D7066]">排便總次數</p>
+                  <p className="text-sm font-bold text-[#5C4D42] mt-0.5">
+                    {bowelMonthData.totalCount} 次
+                  </p>
+                </div>
+                <div className="bg-[#FAF7F2] rounded-2xl p-2.5">
+                  <p className="text-[10px] text-[#7D7066]">每日平均次數</p>
+                  <p className="text-sm font-bold text-[#5C6E5F] mt-0.5">
+                    {bowelMonthData.avgPerRecordedDay !== null
+                      ? `${bowelMonthData.avgPerRecordedDay} 次`
+                      : '—'}
+                  </p>
+                </div>
+              </div>
+
+              {/* Optional Monthly Bristol Stool Chart Distribution */}
+              {(() => {
+                const monthBristolEntries = BRISTOL_STOOL_TYPES.filter(
+                  (b) => (bowelMonthData.bristolCounts[b.type] || 0) > 0
+                );
+                if (monthBristolEntries.length === 0) return null;
+                return (
+                  <div className="bg-[#FAF7F2] rounded-2xl p-2.5 space-y-1.5">
+                    <p className="text-[10px] font-semibold text-[#7D7066]">
+                      本月 Bristol 型態分布
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {monthBristolEntries.map((item) => (
+                        <span
+                          key={item.type}
+                          className="text-[10px] px-2 py-0.5 rounded-full bg-[#E9F0EA] text-[#4A5D4E] font-medium"
+                        >
+                          {item.shortLabel} × {bowelMonthData.bristolCounts[item.type]}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
+          </div>
+
+          {/* A. Today's Summary Card */}
+          <div
+            ref={bowelDailyDetailRef}
+            className="bg-white rounded-3xl p-4 border border-[#EFE9E0] shadow-xs space-y-3"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-semibold text-[#3D352E]">
+                  💩 排便紀錄 · Bowel Movement Tracker
+                </h3>
+                <p className="text-[10px] text-[#7D7066]">
+                  日期：{formatDisplayDate(selectedDate)}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingBowel(null);
+                  setBowelModalOpen(true);
+                }}
+                className="px-3 py-2 rounded-xl bg-[#8FA893] text-white text-xs font-semibold flex items-center gap-1 active:scale-95 transition shrink-0 shadow-xs"
+              >
+                <Plus className="w-3.5 h-3.5" /> 記錄一次排便
+              </button>
+            </div>
+
+            {(() => {
+              const count = currentBowelMovements.length;
+              const latest = count > 0 ? currentBowelMovements[count - 1] : null;
+              const latestBristol = latest?.bristolType
+                ? BRISTOL_STOOL_TYPES.find((b) => b.type === latest.bristolType)
+                : null;
+              let statusText = '當日尚未記錄排便，點擊右上角「記錄一次排便」開始追蹤。';
+              if (count > 0) {
+                const types = currentBowelMovements
+                  .map((b) => b.bristolType)
+                  .filter((t): t is BristolStoolType => t !== null);
+                if (types.some((t) => t === 7)) {
+                  statusText = '當日包含水狀便（Type 7），建議留意補水並觀察後續變化。';
+                } else if (types.some((t) => t <= 2)) {
+                  statusText = '當日包含偏硬型態（Type 1–2），可留意飲水與膳食纖維攝取。';
+                } else if (types.every((t) => t === 3 || t === 4) && types.length > 0) {
+                  statusText = '當日已記錄之型態大致落在理想成形區間（Type 3–4）。';
+                } else {
+                  statusText = `當日已記錄 ${count} 次排便，可於下方查看明細與本地每日摘要。`;
+                }
+              }
+              return (
+                <>
+                  <div className="grid grid-cols-3 gap-2 text-center">
+                    <div className="bg-[#FAF7F2] rounded-2xl p-2.5">
+                      <p className="text-[10px] text-[#7D7066]">當日次數</p>
+                      <p className="text-base font-bold text-[#3D352E] mt-0.5">{count} 次</p>
+                    </div>
+                    <div className="bg-[#FAF7F2] rounded-2xl p-2.5">
+                      <p className="text-[10px] text-[#7D7066]">最近時間</p>
+                      <p className="text-sm font-bold text-[#5C4D42] mt-1">
+                        {latest ? latest.time : '—'}
+                      </p>
+                    </div>
+                    <div className="bg-[#FAF7F2] rounded-2xl p-2.5">
+                      <p className="text-[10px] text-[#7D7066]">最近型態</p>
+                      <p className="text-xs font-bold text-[#5C6E5F] mt-1 truncate">
+                        {latestBristol ? latestBristol.shortLabel : '—'}
+                      </p>
+                    </div>
+                  </div>
+                  <p className="text-[11px] text-[#5C4D42] bg-[#FAF7F2] rounded-2xl px-3 py-2 leading-relaxed">
+                    {statusText}
+                  </p>
+                </>
+              );
+            })()}
+          </div>
+
+          {/* B. Chronological Bowel Movement History */}
+          <div className="bg-white rounded-3xl p-4 border border-[#EFE9E0] shadow-xs space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-[#3D352E]">
+                當日排便明細（共 {currentBowelMovements.length} 筆）
+              </h3>
+              <span className="text-[10px] text-[#7D7066]">依時間先後排序</span>
+            </div>
+
+            {currentBowelMovements.length === 0 ? (
+              <p className="text-xs text-[#7D7066] text-center py-5 bg-[#FAF7F2] rounded-2xl">
+                {selectedDate} 尚未有排便紀錄。
+              </p>
+            ) : (
+              <div className="space-y-2.5">
+                {currentBowelMovements.map((rec) => {
+                  const bristolInfo = rec.bristolType
+                    ? BRISTOL_STOOL_TYPES.find((b) => b.type === rec.bristolType)
+                    : null;
+                  const colorInfo = rec.stoolColor
+                    ? STOOL_COLOR_OPTIONS.find((c) => c.id === rec.stoolColor)
+                    : null;
+                  const isConfirmingDel = confirmDeleteBowelId === rec.id;
+
+                  return (
+                    <div
+                      key={rec.id}
+                      className="bg-[#FAF7F2] rounded-2xl p-3.5 border border-[#EFE9E0] space-y-2"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="space-y-1 min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-xs font-bold text-[#3D352E]">{rec.time}</span>
+                            {bristolInfo && (
+                              <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#E9F0EA] text-[#4A5D4E] font-medium">
+                                {bristolInfo.shortLabel} · {bristolInfo.interpretation}
+                              </span>
+                            )}
+                            {colorInfo && (
+                              <span className="text-[10px] px-2 py-0.5 rounded-full bg-white border border-[#EFE9E0] text-[#5C4D42] inline-flex items-center gap-1">
+                                <span
+                                  className="w-2 h-2 rounded-full"
+                                  style={{ backgroundColor: colorInfo.dotColor }}
+                                />
+                                {colorInfo.label.split(' ')[0]}
+                              </span>
+                            )}
+                          </div>
+
+                          {rec.symptoms.length > 0 && (
+                            <div className="flex flex-wrap gap-1 pt-0.5">
+                              {rec.symptoms.map((symId) => {
+                                const label =
+                                  BOWEL_SYMPTOM_OPTIONS.find((s) => s.id === symId)?.label || symId;
+                                const isWarnSym =
+                                  symId === 'Visible blood' || symId === 'Abdominal pain';
+                                return (
+                                  <span
+                                    key={symId}
+                                    className={`text-[10px] px-2 py-0.5 rounded-full ${
+                                      isWarnSym
+                                        ? 'bg-red-50 text-red-700 border border-red-200'
+                                        : 'bg-[#FDF4EB] text-[#B57B45]'
+                                    }`}
+                                  >
+                                    {label}
+                                  </span>
+                                );
+                              })}
+                            </div>
+                          )}
+
+                          {rec.notes && (
+                            <p className="text-[11px] text-[#7D7066] leading-snug">{rec.notes}</p>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setConfirmDeleteBowelId(null);
+                              setEditingBowel(rec);
+                              setBowelModalOpen(true);
+                            }}
+                            className="p-1.5 rounded-xl text-[#8FA893] hover:bg-white transition"
+                            aria-label="編輯排便紀錄"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setConfirmDeleteBowelId(isConfirmingDel ? null : rec.id)
+                            }
+                            className="p-1.5 rounded-xl text-[#7D7066] hover:text-red-500 hover:bg-white transition"
+                            aria-label="刪除排便紀錄"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+
+                      {isConfirmingDel && (
+                        <div className="bg-red-50 border border-red-100 rounded-xl p-2.5 flex items-center justify-between text-[11px]">
+                          <span className="text-red-700">確定要刪除此筆排便紀錄？</span>
+                          <div className="flex gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteBowelId(null)}
+                              className="px-2 py-1 rounded-lg bg-white text-[#7D7066]"
+                            >
+                              取消
+                            </button>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await removeBowelMovement(rec.id);
+                                setConfirmDeleteBowelId(null);
+                              }}
+                              className="px-2 py-1 rounded-lg bg-red-500 text-white font-medium"
+                            >
+                              確認刪除
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* C. Local Daily Summary (Rule-Based, 100% Offline) */}
+          <div className="bg-white rounded-3xl p-4 border border-[#EFE9E0] shadow-xs space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-[#3D352E]">每日排便摘要（本地整理）</h3>
+              <span className="text-[10px] text-[#7D7066]">純本地計算 · 無需連線</span>
+            </div>
+
+            {(() => {
+              const count = currentBowelMovements.length;
+              const latest = count > 0 ? currentBowelMovements[count - 1] : null;
+              const distCounts: Record<number, number> = {};
+              const recordedTypes: BristolStoolType[] = [];
+              let hasWarningSign = false;
+
+              for (const rec of currentBowelMovements) {
+                if (rec.bristolType !== null) {
+                  distCounts[rec.bristolType] = (distCounts[rec.bristolType] || 0) + 1;
+                  recordedTypes.push(rec.bristolType);
+                }
+                if (
+                  rec.stoolColor === 'Black' ||
+                  rec.stoolColor === 'Pale / Clay-colored' ||
+                  rec.symptoms.includes('Visible blood')
+                ) {
+                  hasWarningSign = true;
+                }
+              }
+
+              const distEntries = BRISTOL_STOOL_TYPES.filter((b) => (distCounts[b.type] || 0) > 0);
+
+              let observation = '當日尚未有排便紀錄，記錄後將自動整理型態分布與觀察重點。';
+              if (count > 0) {
+                if (recordedTypes.length === 0) {
+                  observation = `當日共記錄 ${count} 次排便，但尚未選擇 Bristol 型態，可於編輯時補充以便觀察。`;
+                } else {
+                  const hasHard = recordedTypes.some((t) => t <= 2);
+                  const hasIdeal = recordedTypes.some((t) => t === 3 || t === 4);
+                  const hasSoft = recordedTypes.some((t) => t === 5 || t === 6);
+                  const hasWatery = recordedTypes.some((t) => t === 7);
+
+                  if (hasWatery) {
+                    observation =
+                      '當日出現水狀便（Type 7），建議留意水分與電解質補充，並觀察未來 1–2 天是否持續。';
+                  } else if (hasHard && (hasSoft || hasIdeal)) {
+                    observation =
+                      '當日同時記錄到偏硬（Type 1–2）與成形／偏軟型態，腸道蠕動可能略有波動，可持續觀察數日。';
+                  } else if (hasHard) {
+                    observation =
+                      '當日記錄以偏硬型態（Type 1–2）為主，可留意飲水量、膳食纖維攝取與日常活動量。';
+                  } else if (hasSoft && !hasIdeal) {
+                    observation =
+                      '當日記錄以偏軟／軟糊型態（Type 5–6）為主，可留意近期飲食油脂、乳製品或作息變化。';
+                  } else {
+                    observation =
+                      '當日記錄的型態大致落在成形且順暢的區間（Type 3–4），維持目前的飲水與飲食節奏即可。';
+                  }
+                }
+              }
+
+              return (
+                <div className="space-y-2.5 text-xs">
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="bg-[#FAF7F2] rounded-2xl p-2.5">
+                      <p className="text-[10px] text-[#7D7066]">當日總次數</p>
+                      <p className="font-semibold text-[#3D352E] mt-0.5">{count} 次</p>
+                    </div>
+                    <div className="bg-[#FAF7F2] rounded-2xl p-2.5">
+                      <p className="text-[10px] text-[#7D7066]">最近一次時間</p>
+                      <p className="font-semibold text-[#3D352E] mt-0.5">
+                        {latest ? latest.time : '—'}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Bristol Stool Chart Distribution */}
+                  <div className="bg-[#FAF7F2] rounded-2xl p-3 space-y-1.5">
+                    <p className="text-[11px] font-semibold text-[#3D352E]">Bristol 型態分布</p>
+                    {distEntries.length === 0 ? (
+                      <p className="text-[11px] text-[#7D7066]">當日尚無已標註的 Bristol 型態。</p>
+                    ) : (
+                      <div className="flex flex-wrap gap-1.5">
+                        {distEntries.map((item) => (
+                          <span
+                            key={item.type}
+                            className="text-[11px] px-2.5 py-1 rounded-full bg-[#E9F0EA] text-[#4A5D4E] font-medium"
+                          >
+                            {item.shortLabel} ({item.interpretation}) × {distCounts[item.type]}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Rule-Based Observation */}
+                  <div className="bg-[#FAF7F2] rounded-2xl p-3 space-y-1">
+                    <p className="text-[11px] font-semibold text-[#3D352E]">今日型態觀察</p>
+                    <p className="text-[11px] text-[#5C4D42] leading-relaxed">{observation}</p>
+                  </div>
+
+                  {/* Non-Diagnostic Health Reminder */}
+                  <div
+                    className={`rounded-2xl p-3 text-[11px] leading-relaxed ${
+                      hasWarningSign
+                        ? 'bg-[#FDF4EB] border border-[#E3A869] text-[#7A522B]'
+                        : 'bg-[#E9F0EA]/50 text-[#5C6E5F]'
+                    }`}
+                  >
+                    {hasWarningSign
+                      ? '提醒：當日紀錄包含較需留意的顏色或血絲症狀（如黑色、灰白色或可見血絲）。飲食或藥物雖可能影響顏色，但若症狀持續或伴隨明顯不適，建議諮詢專業醫師評估。'
+                      : '健康小提醒：此摘要僅供個人日常觀察與紀錄，不構成醫學診斷；如出現持續腹痛、血便、黑便或排便習慣長期明顯改變，請諮詢醫師。'}
+                  </div>
+                </div>
+              );
+            })()}
+          </div>
+        </div>
+      )}
+
       {/* SUB-TAB 3: WEIGHT & BLOATING CORRELATION */}
       {subTab === 'correlation' && (
         <div className="space-y-4">
@@ -7644,6 +10078,14 @@ function CycleTab() {
         editingCycle={editingCycle}
         selectedDate={selectedDate}
         onSave={saveCycleRecord}
+      />
+
+      <BowelMovementModal
+        open={bowelModalOpen}
+        onClose={() => setBowelModalOpen(false)}
+        editingRecord={editingBowel}
+        selectedDate={selectedDate}
+        onSave={saveBowelMovement}
       />
     </div>
   );
@@ -8415,8 +10857,11 @@ function WeeklyReviewTab() {
     setActionPlanDraft(Array.isArray(savedReview?.actionPlan) ? savedReview.actionPlan : []);
   }, [selectedWeekStart, savedReview]);
 
-  const savedReviewsList = useMemo(
-    () => Object.values(weeklyReviewsMap).sort((a, b) => b.weekStartDate.localeCompare(a.weekStartDate)),
+  const savedReviewsList = useMemo<WeeklyReview[]>(
+    () =>
+      Object.values(weeklyReviewsMap).sort((a, b) =>
+        b.weekStartDate.localeCompare(a.weekStartDate)
+      ),
     [weeklyReviewsMap]
   );
 
@@ -9606,7 +12051,10 @@ function DashboardAppShell() {
       className="min-h-[100dvh] bg-[#FAF7F2] text-[#3D352E] font-sans antialiased"
       style={{ paddingTop: 'env(safe-area-inset-top)' }}
     >
-      <div className="max-w-md mx-auto min-h-[100dvh] relative pb-24 px-4 pt-3">
+      <div
+        className="max-w-md mx-auto min-h-[100dvh] relative px-4 pt-3"
+        style={{ paddingBottom: 'calc(6.5rem + env(safe-area-inset-bottom, 0px))' }}
+      >
         {loading ? (
           <div className="flex flex-col items-center justify-center h-[70vh] text-[#7D7066] gap-2">
             <div className="w-7 h-7 border-2 border-[#8FA893] border-t-transparent rounded-full animate-spin" />
@@ -9636,12 +12084,12 @@ function DashboardAppShell() {
           </div>
         )}
 
-        {/* Sticky 5-Tab Bottom Navigation (iPhone Safari Safe-Area Ready) */}
-        <nav
-          className="fixed bottom-0 left-0 right-0 z-30 flex justify-center pointer-events-none"
-          style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
-        >
-          <div className="w-full max-w-md bg-white/90 backdrop-blur-md border-t border-[#EFE9E0] px-1.5 py-2 grid grid-cols-6 pointer-events-auto">
+        {/* Fixed 6-Tab Bottom Navigation (iPhone Safari & Standalone PWA Safe-Area Ready) */}
+        <nav className="fixed bottom-0 left-0 right-0 z-30 flex justify-center pointer-events-none">
+          <div
+            className="w-full max-w-md bg-white/95 backdrop-blur-md border-t border-[#EFE9E0] px-1.5 pt-2 grid grid-cols-6 pointer-events-auto"
+            style={{ paddingBottom: 'calc(0.5rem + env(safe-area-inset-bottom, 0px))' }}
+          >
             {navItems.map((item) => {
               const Icon = item.icon;
               const isActive = activeTab === item.id;
