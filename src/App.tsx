@@ -952,6 +952,88 @@ class IndexedDBRepository {
     });
   }
 
+  async getAllWaterLogs(): Promise<WaterLog[]> {
+    const list = await this._tx<WaterLog[]>(STORES.WATER_LOGS, 'readonly', (s) => s.getAll());
+    return (list || []).sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''));
+  }
+
+  async deleteWaterLog(id: string, dateStr: string): Promise<{ summary: DailySummary }> {
+    const db = await this.openDB();
+    return new Promise<{ summary: DailySummary }>((resolve, reject) => {
+      const tx = db.transaction([STORES.WATER_LOGS, STORES.DAILY_SUMMARIES], 'readwrite');
+      const waterStore = tx.objectStore(STORES.WATER_LOGS);
+      const summaryStore = tx.objectStore(STORES.DAILY_SUMMARIES);
+
+      let resultSummary: DailySummary | null = null;
+      let settled = false;
+      const fail = (err: unknown) => {
+        if (!settled) {
+          settled = true;
+          try {
+            tx.abort();
+          } catch {
+            // ignore
+          }
+          reject(err instanceof Error ? err : new Error('刪除飲水紀錄失敗'));
+        }
+      };
+
+      tx.oncomplete = () => {
+        if (!settled && resultSummary) {
+          settled = true;
+          resolve({ summary: resultSummary });
+        }
+      };
+      tx.onerror = () => fail(tx.error);
+      tx.onabort = () => fail(tx.error || new Error('刪除飲水紀錄交易已中止'));
+
+      const delReq = waterStore.delete(id);
+      delReq.onerror = () => fail(delReq.error);
+      delReq.onsuccess = () => {
+        const logsReq = waterStore.index('date').getAll(dateStr);
+        const sumReq = summaryStore.get(dateStr);
+        let logsDone = false;
+        let sumDone = false;
+        let logsList: WaterLog[] = [];
+        let existingSum: DailySummary | null = null;
+
+        const finish = () => {
+          if (!logsDone || !sumDone) return;
+          const totalWater = Math.max(
+            0,
+            logsList.reduce((acc, item) => acc + (Number(item.amountMl) || 0), 0)
+          );
+          const now = new Date().toISOString();
+          const base = existingSum || createEmptyDailySummary(dateStr);
+          resultSummary = {
+            ...base,
+            id: base.id || `summary_${dateStr}`,
+            userId: base.userId || DEFAULT_USER_ID,
+            date: dateStr,
+            waterMl: Math.round(totalWater),
+            createdAt: base.createdAt || now,
+            updatedAt: now,
+          };
+          const putReq = summaryStore.put(resultSummary);
+          putReq.onerror = () => fail(putReq.error);
+        };
+
+        logsReq.onerror = () => fail(logsReq.error);
+        logsReq.onsuccess = () => {
+          logsList = (logsReq.result as WaterLog[]) || [];
+          logsDone = true;
+          finish();
+        };
+        sumReq.onerror = () => fail(sumReq.error);
+        sumReq.onsuccess = () => {
+          existingSum = (sumReq.result as DailySummary | undefined) || null;
+          sumDone = true;
+          finish();
+        };
+      };
+    });
+  }
+
   // --- Phase 2: Food Items DAL & Central Recalculation ---
   async getAllFoodItems(): Promise<FoodItem[]> {
     const list = await this._tx<FoodItem[]>(STORES.FOOD_ITEMS, 'readonly', (s) => s.getAll());
@@ -4706,7 +4788,9 @@ interface DashboardContextValue {
   toast: { message: string; type: string; id: number } | null;
   showToast: (message: string, type?: string) => void;
   updateProfile: (newProfile: UserProfile) => Promise<UserProfile>;
+  currentWaterLogs: WaterLog[];
   adjustWater: (deltaMl: number) => Promise<void>;
+  removeWaterLog: (id: string) => Promise<void>;
   saveWeight: (record: Partial<WeightRecord> & { date: string; weightKg: number }) => Promise<void>;
   removeWeight: (dateStr: string) => Promise<void>;
   saveFoodItem: (itemData: Partial<FoodItem>) => Promise<FoodItem>;
@@ -4779,6 +4863,7 @@ function DashboardProvider({ children }) {
   const [dailySymptomsMap, setDailySymptomsMap] = useState<Record<string, DailySymptom>>({});
   const [weeklyReviewsMap, setWeeklyReviewsMap] = useState<Record<string, WeeklyReview>>({});
   const [bowelMovements, setBowelMovements] = useState<BowelMovement[]>([]);
+  const [allWaterLogs, setAllWaterLogs] = useState<WaterLog[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [toast, setToast] = useState<{ message: string; type: string; id: number } | null>(null);
 
@@ -4806,6 +4891,7 @@ function DashboardProvider({ children }) {
         symptoms,
         weeklyReviews,
         bowels,
+        waterLogsList,
       ] = await Promise.all([
         dataRepo.getProfile(),
         dataRepo.getAllDailySummaries(),
@@ -4817,6 +4903,7 @@ function DashboardProvider({ children }) {
         dataRepo.getAllDailySymptoms(),
         dataRepo.getAllWeeklyReviews(),
         dataRepo.getAllBowelMovements(),
+        dataRepo.getAllWaterLogs(),
       ]);
       setProfile({
         ...createDefaultProfile(),
@@ -4853,6 +4940,7 @@ function DashboardProvider({ children }) {
       }
       setWeeklyReviewsMap(revMap);
       setBowelMovements(bowels);
+      setAllWaterLogs(waterLogsList);
     } catch (err) {
       console.error('Failed to load IndexedDB:', err);
       showToast('讀取本地資料庫失敗，請檢查瀏覽器權限', 'error');
@@ -4895,6 +4983,12 @@ function DashboardProvider({ children }) {
       .sort((a, b) => a.time.localeCompare(b.time) || (a.createdAt || '').localeCompare(b.createdAt || ''));
   }, [bowelMovements, selectedDate]);
 
+  const currentWaterLogs = useMemo(() => {
+    return allWaterLogs
+      .filter((w) => w.date === selectedDate && w.amountMl > 0)
+      .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+  }, [allWaterLogs, selectedDate]);
+
   const cycleAnalytics = useMemo(() => computeCycleAnalytics(cycleRecords), [cycleRecords]);
 
   const updateProfile = async (newProfile) => {
@@ -4904,13 +4998,23 @@ function DashboardProvider({ children }) {
     return saved;
   };
 
-  const adjustWater = async (deltaMl) => {
-    const { summary } = await dataRepo.addWaterLog({
+  const adjustWater = async (deltaMl: number) => {
+    const { log, summary } = await dataRepo.addWaterLog({
       date: selectedDate,
       amountMl: deltaMl,
     });
+    if (log) {
+      setAllWaterLogs((prev) => [...prev, log]);
+    }
     setDailySummariesMap((prev) => ({ ...prev, [selectedDate]: summary }));
     showToast(deltaMl > 0 ? `已記錄飲水 +${deltaMl} ml` : `已調整飲水 ${deltaMl} ml`);
+  };
+
+  const removeWaterLog = async (id: string) => {
+    const { summary } = await dataRepo.deleteWaterLog(id, selectedDate);
+    setAllWaterLogs((prev) => prev.filter((w) => w.id !== id));
+    setDailySummariesMap((prev) => ({ ...prev, [selectedDate]: summary }));
+    showToast('已撤銷該筆飲水紀錄');
   };
 
   const saveWeight = async (record) => {
@@ -5216,7 +5320,9 @@ function DashboardProvider({ children }) {
     toast,
     showToast,
     updateProfile,
+    currentWaterLogs,
     adjustWater,
+    removeWaterLog,
     saveWeight,
     removeWeight,
     saveFoodItem,
@@ -5289,7 +5395,9 @@ function HomeTab({ onOpenSettings }) {
     currentWeightRecord,
     cycleRecords,
     cycleAnalytics,
+    currentWaterLogs,
     adjustWater,
+    removeWaterLog,
     saveWeight,
     showToast,
   } = useDashboard();
@@ -5298,13 +5406,29 @@ function HomeTab({ onOpenSettings }) {
   const [showWeightQuickModal, setShowWeightQuickModal] = useState(false);
   const [quickWeightInput, setQuickWeightInput] = useState('');
   const [showSummaryCardModal, setShowSummaryCardModal] = useState(false);
+  const [showCustomWater, setShowCustomWater] = useState(false);
+  const [customWaterInput, setCustomWaterInput] = useState('');
 
   if (!profile) return null;
 
-  const weightGap =
-    currentWeightRecord && profile.targetWeightKg
-      ? (currentWeightRecord.weightKg - profile.targetWeightKg).toFixed(1)
-      : null;
+  const weightTargetStatus = useMemo(() => {
+    if (!currentWeightRecord || !profile.targetWeightKg) {
+      return { label: '--', isAchieved: false };
+    }
+    const diff = Number((currentWeightRecord.weightKg - profile.targetWeightKg).toFixed(1));
+    const isLossGoal = (profile.referenceWeightKg ?? currentWeightRecord.weightKg) >= profile.targetWeightKg;
+    if (Math.abs(diff) < 0.05) {
+      return { label: '已達成目標', isAchieved: true };
+    }
+    if (isLossGoal) {
+      return diff > 0
+        ? { label: `尚需減 ${diff.toFixed(1)} kg`, isAchieved: false }
+        : { label: `已低於目標 ${Math.abs(diff).toFixed(1)} kg`, isAchieved: true };
+    }
+    return diff < 0
+      ? { label: `尚需增 ${Math.abs(diff).toFixed(1)} kg`, isAchieved: false }
+      : { label: `已超出目標 ${diff.toFixed(1)} kg`, isAchieved: true };
+  }, [currentWeightRecord, profile.targetWeightKg, profile.referenceWeightKg]);
 
   const macros = [
     {
@@ -5529,17 +5653,14 @@ function HomeTab({ onOpenSettings }) {
             </p>
           </div>
 
-          <div className="border-l border-white/15 pl-2.5">
-            <p className="text-[11px] text-[#FAF7F2]/70 mb-0.5">距離目標</p>
-            <p className="text-lg font-semibold">
-              {weightGap !== null ? (
-                <>
-                  {Number(weightGap) > 0 ? `+${weightGap}` : weightGap}
-                  <span className="text-xs ml-0.5 font-normal text-[#FAF7F2]/80">kg</span>
-                </>
-              ) : (
-                <span className="text-sm font-normal text-[#FAF7F2]/60">--</span>
-              )}
+          <div className="border-l border-white/15 pl-2.5 min-w-0">
+            <p className="text-[11px] text-[#FAF7F2]/70 mb-0.5 whitespace-nowrap">目標進度</p>
+            <p
+              className={`text-xs font-semibold mt-1 whitespace-nowrap ${
+                weightTargetStatus.isAchieved ? 'text-[#B8D4BE]' : 'text-[#FAF7F2]'
+              }`}
+            >
+              {weightTargetStatus.label}
             </p>
           </div>
         </div>
@@ -5698,26 +5819,122 @@ function HomeTab({ onOpenSettings }) {
           </div>
         </div>
 
-        {/* Interactive Water Quick Buttons */}
-        <div className="mt-2.5 flex items-center justify-between bg-[#FAF7F2] rounded-2xl px-3 py-2">
-          <span className="text-xs text-[#7D7066] flex items-center gap-1.5">
-            <Droplets className="w-3.5 h-3.5 text-[#8FA893]" /> 快速記錄飲水
-          </span>
-          <div className="flex items-center gap-2">
+        {/* Redesigned Flexible Water Intake Section (Owala 710ml + Custom + History) */}
+        <div className="mt-3 bg-[#FAF7F2] rounded-2xl p-3 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-[#3D352E] flex items-center gap-1.5 whitespace-nowrap">
+              <Droplets className="w-3.5 h-3.5 text-[#8FA893]" /> 每日飲水追蹤
+            </span>
+            <span className="text-[11px] font-medium text-[#5C6E5F] whitespace-nowrap">
+              {currentSummary.waterMl >= profile.targetWaterMl
+                ? '已達成今日目標'
+                : `還差 ${Math.max(0, profile.targetWaterMl - currentSummary.waterMl)} ml`}
+            </span>
+          </div>
+
+          <ProgressBar
+            value={currentSummary.waterMl}
+            max={profile.targetWaterMl}
+            colorClass="bg-[#7A9A8B]"
+          />
+
+          <div className="grid grid-cols-2 gap-1.5">
             <button
-              onClick={() => adjustWater(-250)}
-              disabled={currentSummary.waterMl <= 0}
-              className="px-2.5 py-1 rounded-xl bg-white border border-[#EFE9E0] text-xs font-medium text-[#7D7066] disabled:opacity-40 active:scale-95 transition flex items-center gap-0.5"
+              type="button"
+              onClick={() => adjustWater(710)}
+              className="py-2 px-2.5 rounded-xl bg-[#8FA893] text-white text-[11px] font-semibold active:scale-95 transition whitespace-nowrap"
             >
-              <Minus className="w-3 h-3" /> 250ml
+              Full Owala +710ml
             </button>
             <button
-              onClick={() => adjustWater(250)}
-              className="px-3 py-1 rounded-xl bg-[#8FA893] text-white text-xs font-medium active:scale-95 transition flex items-center gap-0.5 shadow-xs"
+              type="button"
+              onClick={() => adjustWater(355)}
+              className="py-2 px-2.5 rounded-xl bg-[#E9F0EA] text-[#4A5D4E] text-[11px] font-semibold active:scale-95 transition whitespace-nowrap"
             >
-              <Plus className="w-3 h-3" /> 250ml
+              Half Owala +355ml
+            </button>
+            <button
+              type="button"
+              onClick={() => adjustWater(250)}
+              className="py-2 px-2.5 rounded-xl bg-white border border-[#EFE9E0] text-[#5C4D42] text-[11px] font-medium active:scale-95 transition whitespace-nowrap"
+            >
+              Small Glass +250ml
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowCustomWater((v) => !v)}
+              className="py-2 px-2.5 rounded-xl bg-white border border-[#EFE9E0] text-[#5C4D42] text-[11px] font-medium active:scale-95 transition whitespace-nowrap"
+            >
+              {showCustomWater ? '收起自訂' : '+ 自訂 ml'}
             </button>
           </div>
+
+          {showCustomWater && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const ml = Math.round(Number(customWaterInput));
+                if (!Number.isFinite(ml) || ml <= 0 || ml > 5000) {
+                  showToast('請輸入 1 至 5000 之間的有效飲水量 (ml)', 'error');
+                  return;
+                }
+                adjustWater(ml);
+                setCustomWaterInput('');
+                setShowCustomWater(false);
+              }}
+              className="flex gap-1.5 pt-1"
+            >
+              <input
+                type="number"
+                step="1"
+                min="1"
+                max="5000"
+                required
+                placeholder="輸入 ml（例如 180、500）"
+                value={customWaterInput}
+                onChange={(e) => setCustomWaterInput(e.target.value)}
+                className="flex-1 min-w-0 px-3 py-1.5 rounded-xl bg-white border border-[#EFE9E0] text-xs"
+              />
+              <button
+                type="submit"
+                className="px-3 py-1.5 rounded-xl bg-[#5C4D42] text-[#FAF7F2] text-xs font-semibold whitespace-nowrap"
+              >
+                加入
+              </button>
+            </form>
+          )}
+
+          {currentWaterLogs.length > 0 && (
+            <div className="pt-1.5 border-t border-[#EFE9E0] space-y-1">
+              <p className="text-[10px] text-[#7D7066]">今日飲水紀錄（點擊可撤銷）</p>
+              <div className="flex flex-wrap gap-1.5">
+                {currentWaterLogs.slice(0, 8).map((wl) => {
+                  const timeStr = wl.createdAt
+                    ? new Date(wl.createdAt).toLocaleTimeString('zh-TW', {
+                        timeZone: APP_TIMEZONE,
+                        hour: '2-digit',
+                        minute: '2-digit',
+                        hour12: false,
+                      })
+                    : '';
+                  return (
+                    <button
+                      key={wl.id}
+                      type="button"
+                      onClick={() => removeWaterLog(wl.id)}
+                      title="點擊刪除此筆飲水紀錄"
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white border border-[#EFE9E0] text-[10px] text-[#5C4D42] hover:border-red-300 hover:text-red-600 transition whitespace-nowrap"
+                    >
+                      <span>
+                        {timeStr ? `${timeStr} ` : ''}+{wl.amountMl}ml
+                      </span>
+                      <X className="w-2.5 h-2.5 opacity-60" />
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
@@ -5970,6 +6187,82 @@ function FoodModal({ open, onClose, initialMealType, editingItem, selectedDate, 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [showQuickLibrary, setShowQuickLibrary] = useState(false);
   const photoInputRef = useRef(null);
+  const baseNutritionRef = useRef<{
+    portionValue: number;
+    calories: number;
+    proteinG: number;
+    fatG: number;
+    carbsG: number;
+    fiberG: number;
+    sodiumMg: number;
+  } | null>(null);
+
+  const captureBaseNutrition = (
+    pVal: number,
+    cal: number,
+    pro: number,
+    fat: number,
+    carb: number,
+    fib: number,
+    sod: number
+  ) => {
+    if (Number.isFinite(pVal) && pVal > 0) {
+      baseNutritionRef.current = {
+        portionValue: pVal,
+        calories: Number.isFinite(cal) ? cal : 0,
+        proteinG: Number.isFinite(pro) ? pro : 0,
+        fatG: Number.isFinite(fat) ? fat : 0,
+        carbsG: Number.isFinite(carb) ? carb : 0,
+        fiberG: Number.isFinite(fib) ? fib : 0,
+        sodiumMg: Number.isFinite(sod) ? sod : 0,
+      };
+    } else {
+      baseNutritionRef.current = null;
+    }
+  };
+
+  const handlePortionValueChange = (rawVal: string) => {
+    setPortionValue(rawVal);
+    const nextPortion = parseFloat(rawVal);
+    const base = baseNutritionRef.current;
+    if (!base || base.portionValue <= 0 || !Number.isFinite(nextPortion) || nextPortion <= 0) {
+      return;
+    }
+    const ratio = nextPortion / base.portionValue;
+    const round1 = (v: number) => Math.round(v * 10) / 10;
+    setCalories(String(round1(base.calories * ratio)));
+    setProteinG(String(round1(base.proteinG * ratio)));
+    setFatG(String(round1(base.fatG * ratio)));
+    setCarbsG(String(round1(base.carbsG * ratio)));
+    setFiberG(String(round1(base.fiberG * ratio)));
+    setSodiumMg(String(Math.round(base.sodiumMg * ratio)));
+  };
+
+  const handleManualMacroEdit = (
+    field: 'calories' | 'proteinG' | 'fatG' | 'carbsG' | 'fiberG' | 'sodiumMg',
+    rawVal: string
+  ) => {
+    if (field === 'calories') setCalories(rawVal);
+    if (field === 'proteinG') setProteinG(rawVal);
+    if (field === 'fatG') setFatG(rawVal);
+    if (field === 'carbsG') setCarbsG(rawVal);
+    if (field === 'fiberG') setFiberG(rawVal);
+    if (field === 'sodiumMg') setSodiumMg(rawVal);
+
+    const pVal = parseFloat(portionValue);
+    if (!Number.isFinite(pVal) || pVal <= 0) return;
+    const nextNum = parseFloat(rawVal);
+    const valOrZero = Number.isFinite(nextNum) && nextNum >= 0 ? nextNum : 0;
+    captureBaseNutrition(
+      pVal,
+      field === 'calories' ? valOrZero : parseFloat(calories) || 0,
+      field === 'proteinG' ? valOrZero : parseFloat(proteinG) || 0,
+      field === 'fatG' ? valOrZero : parseFloat(fatG) || 0,
+      field === 'carbsG' ? valOrZero : parseFloat(carbsG) || 0,
+      field === 'fiberG' ? valOrZero : parseFloat(fiberG) || 0,
+      field === 'sodiumMg' ? valOrZero : parseFloat(sodiumMg) || 0
+    );
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -5992,7 +6285,17 @@ function FoodModal({ open, onClose, initialMealType, editingItem, selectedDate, 
       setPhotoDataUrl(editingItem.photoDataUrl || null);
       setIsEstimated(Boolean(editingItem.isEstimated));
       setUncertaintyNote(editingItem.uncertaintyNote || '');
+      captureBaseNutrition(
+        Number(editingItem.portionValue),
+        Number(editingItem.calories) || 0,
+        Number(editingItem.proteinG) || 0,
+        Number(editingItem.fatG) || 0,
+        Number(editingItem.carbsG) || 0,
+        Number(editingItem.fiberG) || 0,
+        Number(editingItem.sodiumMg) || 0
+      );
     } else {
+      baseNutritionRef.current = null;
       setMealType(initialMealType || 'lunch');
       setName('');
       setBrand('');
@@ -6081,6 +6384,15 @@ function FoodModal({ open, onClose, initialMealType, editingItem, selectedDate, 
     setIsEstimated(false);
     setUncertaintyNote('');
     setShowQuickLibrary(false);
+    captureBaseNutrition(
+      Number(food.portionValue),
+      Number(food.calories) || 0,
+      Number(food.proteinG) || 0,
+      Number(food.fatG) || 0,
+      Number(food.carbsG) || 0,
+      Number(food.fiberG) || 0,
+      Number(food.sodiumMg) || 0
+    );
   };
 
   const applyOilToMacros = () => {
@@ -6319,13 +6631,13 @@ function FoodModal({ open, onClose, initialMealType, editingItem, selectedDate, 
 
             <div className="grid grid-cols-3 gap-2">
               <div>
-                <label className="block text-[11px] text-[#7D7066] mb-1">份量數值 *</label>
+                <label className="block text-[11px] text-[#7D7066] mb-1 whitespace-nowrap">份量數值 *</label>
                 <input
                   type="number"
                   step="0.1"
                   required
                   value={portionValue}
-                  onChange={(e) => setPortionValue(e.target.value)}
+                  onChange={(e) => handlePortionValueChange(e.target.value)}
                   className="w-full px-2.5 py-2 rounded-xl bg-[#FAF7F2] border border-[#EFE9E0] text-xs"
                 />
               </div>
@@ -6403,7 +6715,7 @@ function FoodModal({ open, onClose, initialMealType, editingItem, selectedDate, 
                   step="1"
                   required
                   value={calories}
-                  onChange={(e) => setCalories(e.target.value)}
+                  onChange={(e) => handleManualMacroEdit('calories', e.target.value)}
                   className="w-full px-3 py-2 rounded-xl bg-[#FAF7F2] border border-[#EFE9E0] text-xs font-semibold"
                 />
               </div>
@@ -6414,7 +6726,7 @@ function FoodModal({ open, onClose, initialMealType, editingItem, selectedDate, 
                   step="0.1"
                   required
                   value={proteinG}
-                  onChange={(e) => setProteinG(e.target.value)}
+                  onChange={(e) => handleManualMacroEdit('proteinG', e.target.value)}
                   className="w-full px-3 py-2 rounded-xl bg-[#FAF7F2] border border-[#EFE9E0] text-xs"
                 />
               </div>
@@ -6425,7 +6737,7 @@ function FoodModal({ open, onClose, initialMealType, editingItem, selectedDate, 
                   step="0.1"
                   required
                   value={fatG}
-                  onChange={(e) => setFatG(e.target.value)}
+                  onChange={(e) => handleManualMacroEdit('fatG', e.target.value)}
                   className="w-full px-3 py-2 rounded-xl bg-[#FAF7F2] border border-[#EFE9E0] text-xs"
                 />
               </div>
@@ -6436,7 +6748,7 @@ function FoodModal({ open, onClose, initialMealType, editingItem, selectedDate, 
                   step="0.1"
                   required
                   value={carbsG}
-                  onChange={(e) => setCarbsG(e.target.value)}
+                  onChange={(e) => handleManualMacroEdit('carbsG', e.target.value)}
                   className="w-full px-3 py-2 rounded-xl bg-[#FAF7F2] border border-[#EFE9E0] text-xs"
                 />
               </div>
@@ -6446,7 +6758,7 @@ function FoodModal({ open, onClose, initialMealType, editingItem, selectedDate, 
                   type="number"
                   step="0.1"
                   value={fiberG}
-                  onChange={(e) => setFiberG(e.target.value)}
+                  onChange={(e) => handleManualMacroEdit('fiberG', e.target.value)}
                   className="w-full px-3 py-2 rounded-xl bg-[#FAF7F2] border border-[#EFE9E0] text-xs"
                 />
               </div>
@@ -6456,7 +6768,7 @@ function FoodModal({ open, onClose, initialMealType, editingItem, selectedDate, 
                   type="number"
                   step="1"
                   value={sodiumMg}
-                  onChange={(e) => setSodiumMg(e.target.value)}
+                  onChange={(e) => handleManualMacroEdit('sodiumMg', e.target.value)}
                   className="w-full px-3 py-2 rounded-xl bg-[#FAF7F2] border border-[#EFE9E0] text-xs"
                 />
               </div>
@@ -8216,124 +8528,6 @@ function ActivityTab({ onOpenSettings }) {
         )}
       </div>
 
-      {/* Apple Health CSV Import Section */}
-      <div className="bg-white rounded-3xl p-4 border border-[#EFE9E0] shadow-xs space-y-3">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <FileSpreadsheet className="w-4 h-4 text-[#8FA893]" />
-            <h2 className="text-sm font-semibold text-[#3D352E]">Apple Health CSV 匯入</h2>
-          </div>
-          <button
-            type="button"
-            onClick={() => csvInputRef.current?.click()}
-            className="px-3 py-1.5 rounded-xl bg-[#FAF7F2] border border-[#EFE9E0] text-xs font-medium text-[#5C4D42]"
-          >
-            選擇 CSV 檔案
-          </button>
-          <input
-            ref={csvInputRef}
-            type="file"
-            accept=".csv,text/csv"
-            className="hidden"
-            onChange={handleCsvFileSelected}
-          />
-        </div>
-        <p className="text-[11px] text-[#7D7066]">
-          支援每日彙總 CSV（Date, Steps, Resting Energy, Active Energy, Total Energy Burned, Exercise Minutes）或 Apple Health 標準明細 CSV（type, startDate, value, unit）。匯入前將先檢查欄位並預覽，重複紀錄自動略過。
-        </p>
-
-        {csvError && (
-          <div className="bg-red-50 border border-red-200 rounded-2xl p-3 text-xs text-red-700 flex items-start gap-2">
-            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-            <span>{csvError}</span>
-          </div>
-        )}
-
-        {csvPreview && (
-          <div className="bg-[#E9F0EA]/70 border border-[#8FA893]/40 rounded-2xl p-3.5 space-y-2 text-xs">
-            <div className="flex items-center justify-between">
-              <span className="font-semibold text-[#3D352E]">預覽匯入：{csvPreview.fileName}</span>
-              <button
-                onClick={() => setCsvPreview(null)}
-                className="text-[11px] text-[#7D7066] hover:underline"
-              >
-                取消
-              </button>
-            </div>
-            <p className="text-[11px] text-[#4A5D4E]">格式：{csvPreview.format}</p>
-            <p className="text-[11px] text-[#4A5D4E]">
-              可匯入欄位：{csvPreview.detectedMetrics.join('、')}
-            </p>
-            <p className="text-[11px] text-[#4A5D4E]">
-              日期範圍：{csvPreview.dateRange.start} ～ {csvPreview.dateRange.end}（共{' '}
-              {csvPreview.records.length} 天有效資料
-              {csvPreview.invalidRowCount > 0 ? `，無效列 ${csvPreview.invalidRowCount} 筆` : ''}
-              {csvPreview.skippedEmptyCount > 0 ? `，空白略過 ${csvPreview.skippedEmptyCount} 筆` : ''}
-              {csvPreview.duplicateRowCount > 0 ? `，重複略過 ${csvPreview.duplicateRowCount} 筆` : ''}
-              ）
-            </p>
-            {csvPreview.warnings && csvPreview.warnings.length > 0 && (
-              <div className="bg-[#FDF4EB] border border-[#E3A869]/50 rounded-xl p-2.5 text-[11px] text-[#7A522B] space-y-1">
-                <p className="font-semibold">來源與去重提醒：</p>
-                {csvPreview.warnings.slice(0, 3).map((w, i) => (
-                  <p key={i}>• {w}</p>
-                ))}
-                {csvPreview.warnings.length > 3 && (
-                  <p>…另有 {csvPreview.warnings.length - 3} 則提醒</p>
-                )}
-              </div>
-            )}
-            {csvPreview.conflicts && csvPreview.conflicts.length > 0 && (
-              <div className="bg-red-50 border border-red-200 rounded-xl p-2.5 text-[11px] text-red-700 space-y-1">
-                <p className="font-semibold">偵測到同日重複欄位衝突（不會靜默覆寫）：</p>
-                {csvPreview.conflicts.slice(0, 3).map((c, i) => (
-                  <p key={i}>• {c}</p>
-                ))}
-                {csvPreview.conflicts.length > 3 && (
-                  <p>…另有 {csvPreview.conflicts.length - 3} 筆衝突</p>
-                )}
-              </div>
-            )}
-            <button
-              type="button"
-              disabled={importingCsv}
-              onClick={handleConfirmCsvImport}
-              className="w-full py-2.5 rounded-xl bg-[#5C4D42] text-[#FAF7F2] text-xs font-semibold disabled:opacity-50"
-            >
-              {importingCsv
-                ? '匯入中...'
-                : csvPreview.conflicts?.length > 0
-                ? '已知悉衝突，確認匯入'
-                : '確認匯入至本地資料庫'}
-            </button>
-          </div>
-        )}
-      </div>
-
-      {/* iOS Shortcuts Future Sync Architecture Card (Honest — No Fake Sync) */}
-      <div className="bg-[#F3ECE4]/70 border border-[#C8B6A6]/40 rounded-3xl p-4 space-y-2">
-        <button
-          type="button"
-          onClick={() => setShowShortcutArch((v) => !v)}
-          className="w-full flex items-center justify-between text-left"
-        >
-          <span className="text-xs font-semibold text-[#3D352E] flex items-center gap-1.5">
-            <ShieldCheck className="w-4 h-4 text-[#8FA893]" /> iOS 捷徑 (Shortcuts) 安全同步架構（尚未連線後端）
-          </span>
-          <span className="text-[11px] text-[#7D7066]">{showShortcutArch ? '收起' : '展開'}</span>
-        </button>
-        {showShortcutArch && (
-          <div className="text-[11px] text-[#5C4D42] space-y-1.5 pt-1 leading-relaxed">
-            <p>
-              一般 iPhone Safari 網頁 / PWA 受 Apple 隱私沙盒限制，<strong>無法直接讀取 HealthKit</strong>。
-            </p>
-            <p>
-              未來部署後端後，可透過 iOS 捷徑讀取當日 Apple Watch 數據，以 <code>POST {IOS_SHORTCUT_SYNC_ENDPOINT}</code> 搭配伺服器端 <code>Authorization: Bearer &lt;TOKEN&gt;</code> 安全同步至雲端資料庫（前端程式碼絕不存放任何金鑰）。
-            </p>
-          </div>
-        )}
-      </div>
-
       <WorkoutModal
         open={workoutModalOpen}
         onClose={() => setWorkoutModalOpen(false)}
@@ -8830,6 +9024,10 @@ function CycleTab() {
   }, [selectedDate]);
 
   useEffect(() => {
+    setBowelCalendarMonth(selectedDate.slice(0, 7));
+  }, [selectedDate]);
+
+  useEffect(() => {
     if (currentDailySymptom) {
       setSymDraft({
         bloating: currentDailySymptom.bloating ?? null,
@@ -8964,7 +9162,6 @@ function CycleTab() {
 
   useEffect(() => {
     setConfirmDeleteBowelId(null);
-    setBowelCalendarMonth(selectedDate.slice(0, 7));
   }, [selectedDate]);
 
   const shiftBowelMonth = (delta: number) => {
@@ -9090,17 +9287,18 @@ function CycleTab() {
                 : '資料不足'}
             </p>
           </div>
-          <div>
-            <p className="text-[10px] text-[#FAF7F2]/75">當日狀態</p>
-            <p className="text-[11px] font-semibold mt-1 truncate">
+          <div className="min-w-0">
+            <p className="text-[10px] text-[#FAF7F2]/75 whitespace-nowrap">當日狀態</p>
+            <p
+              className="text-xs font-semibold mt-0.5 whitespace-nowrap"
+              title={currentPhaseInfo.label}
+            >
               {currentPhaseInfo.phase === 'period'
-                ? currentPhaseInfo.isOngoing
-                  ? `經期第 ${currentPhaseInfo.periodDay} 天（進行中）`
-                  : `經期第 ${currentPhaseInfo.periodDay} 天`
+                ? `經期第 ${currentPhaseInfo.periodDay} 天`
                 : currentPhaseInfo.phase === 'pre'
-                ? '經前對照'
+                ? '經前'
                 : currentPhaseInfo.phase === 'post'
-                ? '經後對照'
+                ? '經後'
                 : '一般日'}
             </p>
           </div>
@@ -9125,10 +9323,9 @@ function CycleTab() {
       </div>
 
       {/* Sub-tab Switcher */}
-      <div className="grid grid-cols-4 gap-1 bg-white p-1.5 rounded-2xl border border-[#EFE9E0]">
+      <div className="grid grid-cols-3 gap-1.5 bg-white p-1.5 rounded-2xl border border-[#EFE9E0]">
         {[
           { id: 'calendar', label: '日曆週期' },
-          { id: 'symptoms', label: '每日症狀' },
           { id: 'bowel', label: '排便紀錄' },
           { id: 'correlation', label: '體重關聯' },
         ].map((t) => (
@@ -9300,161 +9497,6 @@ function CycleTab() {
               </div>
             )}
           </div>
-        </div>
-      )}
-
-      {/* SUB-TAB 2: DAILY SYMPTOMS (0-5 PARTIAL ENTRY) & LIFESTYLE FACTORS */}
-      {subTab === 'symptoms' && (
-        <div className="space-y-4">
-          {/* Lifestyle Factors Read Directly from Existing Modules (No Duplication, No Fake 0) */}
-          <div className="bg-white rounded-3xl p-4 border border-[#EFE9E0] shadow-xs space-y-2.5">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-[#3D352E]">當日生活因子（自動讀取現有紀錄）</h3>
-              <span className="text-[10px] text-[#7D7066]">未記錄不自動填 0</span>
-            </div>
-            <div className="grid grid-cols-2 gap-2 text-xs">
-              <div className="bg-[#FAF7F2] rounded-2xl p-2.5">
-                <p className="text-[10px] text-[#7D7066]">睡眠時數 Sleep</p>
-                <p className="font-semibold text-[#3D352E] mt-0.5">
-                  {lifestyleFactors.sleepHours != null ? `${lifestyleFactors.sleepHours} 小時` : '尚未記錄'}
-                </p>
-              </div>
-              <div className="bg-[#FAF7F2] rounded-2xl p-2.5">
-                <p className="text-[10px] text-[#7D7066]">飲水量 Water</p>
-                <p className="font-semibold text-[#3D352E] mt-0.5">
-                  {lifestyleFactors.waterMl != null ? `${lifestyleFactors.waterMl} ml` : '尚未記錄'}
-                </p>
-              </div>
-              <div className="bg-[#FAF7F2] rounded-2xl p-2.5">
-                <p className="text-[10px] text-[#7D7066]">鈉攝取 Sodium (飲食)</p>
-                <p className="font-semibold text-[#3D352E] mt-0.5">
-                  {lifestyleFactors.sodiumMg != null ? `${lifestyleFactors.sodiumMg} mg` : '尚未記錄'}
-                </p>
-              </div>
-              <div className="bg-[#FAF7F2] rounded-2xl p-2.5">
-                <p className="text-[10px] text-[#7D7066]">碳水 Carbs (飲食)</p>
-                <p className="font-semibold text-[#3D352E] mt-0.5">
-                  {lifestyleFactors.carbsG != null ? `${lifestyleFactors.carbsG} g` : '尚未記錄'}
-                </p>
-              </div>
-              <div className="bg-[#FAF7F2] rounded-2xl p-2.5 col-span-2 flex justify-between items-center">
-                <span className="text-[10px] text-[#7D7066]">運動與活動 Activity</span>
-                <span className="font-semibold text-[#3D352E]">
-                  {lifestyleFactors.exerciseMinutes != null
-                    ? `${lifestyleFactors.exerciseMinutes} 分鐘`
-                    : lifestyleFactors.steps != null
-                    ? `${lifestyleFactors.steps.toLocaleString()} 步`
-                    : '尚未記錄'}
-                </span>
-              </div>
-            </div>
-          </div>
-
-          {/* Daily Symptom Tracking Form (0-5, Partial Entry Allowed) */}
-          <form
-            onSubmit={handleSaveSymptom}
-            className="bg-white rounded-3xl p-4 border border-[#EFE9E0] shadow-xs space-y-3.5"
-          >
-            <div className="flex items-center justify-between">
-              <div>
-                <h3 className="text-sm font-semibold text-[#3D352E]">
-                  每日症狀紀錄（0 = 沒有，5 = 非常明顯）
-                </h3>
-                <p className="text-[10px] text-[#7D7066]">可只填部分項目，再點一次相同分數可取消</p>
-              </div>
-              {currentDailySymptom && (
-                <button
-                  type="button"
-                  onClick={() => removeDailySymptom(selectedDate)}
-                  className="text-[11px] text-[#7D7066] hover:text-red-500"
-                >
-                  清除當日
-                </button>
-              )}
-            </div>
-
-            <div className="space-y-3">
-              {SYMPTOM_FIELDS.map((sym) => {
-                const currentVal = symDraft[sym.key];
-                return (
-                  <div key={sym.key} className="space-y-1.5">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-medium text-[#3D352E]">
-                        {sym.label} <span className="text-[10px] text-[#7D7066]">{sym.en}</span>
-                      </span>
-                      <span className="text-[11px] text-[#7D7066]">
-                        {currentVal != null ? `${currentVal} / 5` : '未填'}
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-6 gap-1.5">
-                      {[0, 1, 2, 3, 4, 5].map((score) => {
-                        const active = currentVal === score;
-                        return (
-                          <button
-                            key={score}
-                            type="button"
-                            onClick={() =>
-                              setSymDraft((prev) => ({
-                                ...prev,
-                                [sym.key]: prev[sym.key] === score ? null : score,
-                              }))
-                            }
-                            className={`py-2 rounded-xl text-xs font-medium transition ${
-                              active
-                                ? score >= 3
-                                  ? 'bg-[#D4A373] text-white'
-                                  : 'bg-[#8FA893] text-white'
-                                : 'bg-[#FAF7F2] text-[#7D7066] border border-[#EFE9E0]'
-                            }`}
-                          >
-                            {score}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-
-            <div className="grid grid-cols-2 gap-2.5 pt-2 border-t border-[#EFE9E0]">
-              <div>
-                <label className="block text-[11px] text-[#7D7066] mb-1">昨晚睡眠時數（小時）</label>
-                <input
-                  type="number"
-                  step="0.5"
-                  min="0"
-                  max="24"
-                  placeholder="選填，例如 7.5"
-                  value={symDraft.sleepHours}
-                  onChange={(e) => setSymDraft((prev) => ({ ...prev, sleepHours: e.target.value }))}
-                  className="w-full px-3 py-2 rounded-xl bg-[#FAF7F2] border border-[#EFE9E0] text-xs"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] text-[#7D7066] mb-1">備註（選填）</label>
-                <input
-                  type="text"
-                  placeholder="例如：外食偏鹹"
-                  value={symDraft.notes}
-                  onChange={(e) => setSymDraft((prev) => ({ ...prev, notes: e.target.value }))}
-                  className="w-full px-3 py-2 rounded-xl bg-[#FAF7F2] border border-[#EFE9E0] text-xs"
-                />
-              </div>
-            </div>
-
-            {symError && (
-              <p className="text-xs text-red-600 bg-red-50 rounded-xl p-2.5">{symError}</p>
-            )}
-
-            <button
-              type="submit"
-              disabled={savingSym}
-              className="w-full py-2.5 rounded-2xl bg-[#8FA893] text-white text-xs font-semibold active:scale-[0.99] transition disabled:opacity-50"
-            >
-              {savingSym ? '儲存中...' : '儲存當日症狀紀錄'}
-            </button>
-          </form>
         </div>
       )}
 
@@ -10394,157 +10436,6 @@ function TrendsTab() {
             </div>
           </div>
 
-          {/* B. Body Fat Trend Card */}
-          <div className="bg-white rounded-3xl p-4 border border-[#EFE9E0] shadow-xs space-y-3">
-            <div className="flex items-center justify-between">
-              <div>
-                <h3 className="text-sm font-semibold text-[#3D352E]">體脂率走勢 (%)</h3>
-                <p className="text-[10px] text-[#7D7066]">
-                  所選區間：{bodyFat.rangedSampleCount} 筆 ／ 全部累計：{bodyFat.sampleCount} 筆（缺漏不當作 0%）
-                </p>
-              </div>
-              <div className="text-right">
-                <p className="text-sm font-bold text-[#5C4D42]">
-                  {bodyFat.latestValue != null ? `${bodyFat.latestValue}%` : '尚未記錄'}
-                </p>
-                <p className="text-[10px] text-[#7D7066]">
-                  {bodyFat.latestDate || '—'}
-                </p>
-              </div>
-            </div>
-
-            {bodyFat.chartData.length >= 2 ? (
-              <div className="w-full h-40">
-                <ResponsiveContainer width="100%" height="100%">
-                  <LineChart
-                    data={bodyFat.chartData}
-                    margin={{ top: 8, right: 8, left: -24, bottom: 0 }}
-                  >
-                    <CartesianGrid strokeDasharray="3 3" stroke="#F3ECE4" vertical={false} />
-                    <XAxis dataKey="name" tick={{ fontSize: 10, fill: '#7D7066' }} axisLine={false} tickLine={false} />
-                    <YAxis
-                      domain={['dataMin - 0.5', 'dataMax + 0.5']}
-                      tick={{ fontSize: 10, fill: '#9A8E84' }}
-                      axisLine={false}
-                      tickLine={false}
-                    />
-                    <Tooltip
-                      contentStyle={{ borderRadius: 12, border: '1px solid #EFE9E0', fontSize: 11 }}
-                      formatter={(v) => [`${v}%`, '體脂率']}
-                      labelFormatter={(label, payload) => payload?.[0]?.payload?.date || label}
-                    />
-                    <Line
-                      type="monotone"
-                      dataKey="value"
-                      name="體脂率"
-                      stroke="#D4A373"
-                      strokeWidth={2}
-                      dot={{ r: 3.5, fill: '#D4A373' }}
-                    />
-                  </LineChart>
-                </ResponsiveContainer>
-              </div>
-            ) : (
-              <p className="text-xs text-[#7D7066] text-center py-4 bg-[#FAF7F2] rounded-2xl">
-                {bodyFat.rangedSampleCount === 1
-                  ? `所選區間僅有 1 筆體脂紀錄（全部累計 ${bodyFat.sampleCount} 筆），需至少 2 筆才可顯示區間趨勢圖。`
-                  : bodyFat.sampleCount > 0
-                  ? `所選區間內無體脂紀錄（全部累計 ${bodyFat.sampleCount} 筆，最新：${bodyFat.latestDate} ${bodyFat.latestValue}%）。`
-                  : '資料不足：尚未有有效體脂率紀錄。'}
-              </p>
-            )}
-          </div>
-
-          {/* C. Body Measurements Card (Waist & Hip) */}
-          <div className="bg-white rounded-3xl p-4 border border-[#EFE9E0] shadow-xs space-y-3">
-            <div>
-              <h3 className="text-sm font-semibold text-[#3D352E]">身體圍度（腰圍 / 臀圍）</h3>
-              <p className="text-[10px] text-[#7D7066]">
-                腰圍：區間 {waist.rangedSampleCount} 筆 ／ 累計 {waist.sampleCount} 筆 · 臀圍：區間{' '}
-                {hip.rangedSampleCount} 筆 ／ 累計 {hip.sampleCount} 筆
-              </p>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2.5">
-              <div className="bg-[#FAF7F2] rounded-2xl p-3 space-y-1">
-                <p className="text-[11px] font-medium text-[#7D7066]">腰圍 Waist</p>
-                <p className="text-base font-bold text-[#3D352E]">
-                  {waist.latestValue != null ? `${waist.latestValue} cm` : '尚未記錄'}
-                </p>
-                <p className="text-[10px] text-[#7D7066]">
-                  {waist.sampleCount >= 2
-                    ? `累計變化 ${formatDelta(waist.overallDelta, 'cm')}（${waist.sampleCount} 筆）`
-                    : waist.sampleCount === 1
-                    ? `僅 1 筆（${waist.latestDate}），資料不足`
-                    : '資料不足'}
-                </p>
-              </div>
-              <div className="bg-[#FAF7F2] rounded-2xl p-3 space-y-1">
-                <p className="text-[11px] font-medium text-[#7D7066]">臀圍 Hip</p>
-                <p className="text-base font-bold text-[#3D352E]">
-                  {hip.latestValue != null ? `${hip.latestValue} cm` : '尚未記錄'}
-                </p>
-                <p className="text-[10px] text-[#7D7066]">
-                  {hip.sampleCount >= 2
-                    ? `累計變化 ${formatDelta(hip.overallDelta, 'cm')}（${hip.sampleCount} 筆）`
-                    : hip.sampleCount === 1
-                    ? `僅 1 筆（${hip.latestDate}），資料不足`
-                    : '資料不足'}
-                </p>
-              </div>
-            </div>
-
-            {waist.rangedSampleCount >= 2 || hip.rangedSampleCount >= 2 ? (
-              <div className="w-full h-40">
-                <ResponsiveContainer width="100%" height="100%">
-                  <LineChart
-                    data={analytics.measurementsChartData}
-                    margin={{ top: 8, right: 8, left: -24, bottom: 0 }}
-                  >
-                    <CartesianGrid strokeDasharray="3 3" stroke="#F3ECE4" vertical={false} />
-                    <XAxis dataKey="name" tick={{ fontSize: 10, fill: '#7D7066' }} axisLine={false} tickLine={false} />
-                    <YAxis
-                      domain={['dataMin - 1', 'dataMax + 1']}
-                      tick={{ fontSize: 10, fill: '#9A8E84' }}
-                      axisLine={false}
-                      tickLine={false}
-                    />
-                    <Tooltip
-                      contentStyle={{ borderRadius: 12, border: '1px solid #EFE9E0', fontSize: 11 }}
-                      formatter={(v, name) => [`${v} cm`, name]}
-                      labelFormatter={(label, payload) => payload?.[0]?.payload?.date || label}
-                    />
-                    {waist.rangedSampleCount >= 2 && (
-                      <Line
-                        type="monotone"
-                        dataKey="waistCm"
-                        name="腰圍 (cm)"
-                        stroke="#7A9A8B"
-                        strokeWidth={2}
-                        dot={{ r: 3.5, fill: '#7A9A8B' }}
-                        connectNulls={false}
-                      />
-                    )}
-                    {hip.rangedSampleCount >= 2 && (
-                      <Line
-                        type="monotone"
-                        dataKey="hipCm"
-                        name="臀圍 (cm)"
-                        stroke="#C8B6A6"
-                        strokeWidth={2}
-                        dot={{ r: 3.5, fill: '#C8B6A6' }}
-                        connectNulls={false}
-                      />
-                    )}
-                  </LineChart>
-                </ResponsiveContainer>
-              </div>
-            ) : (
-              <p className="text-[11px] text-[#7D7066] text-center py-3 bg-[#FAF7F2] rounded-2xl">
-                此時間區間內腰圍與臀圍皆少於 2 筆有效紀錄，暫不繪製圍度趨勢線。
-              </p>
-            )}
-          </div>
         </div>
       )}
 
@@ -10646,41 +10537,7 @@ function TrendsTab() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-2">
-                <div>
-                  <label className="block text-[11px] text-[#7D7066] mb-1">體脂 (%)</label>
-                  <input
-                    type="number"
-                    step="0.1"
-                    placeholder="選填"
-                    value={bodyFatPct}
-                    onChange={(e) => setBodyFatPct(e.target.value)}
-                    className="w-full px-2.5 py-2 rounded-xl bg-[#FAF7F2] border border-[#EFE9E0] text-xs text-[#3D352E]"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] text-[#7D7066] mb-1">腰圍 (cm)</label>
-                  <input
-                    type="number"
-                    step="0.1"
-                    placeholder="選填"
-                    value={waistCm}
-                    onChange={(e) => setWaistCm(e.target.value)}
-                    className="w-full px-2.5 py-2 rounded-xl bg-[#FAF7F2] border border-[#EFE9E0] text-xs text-[#3D352E]"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] text-[#7D7066] mb-1">臀圍 (cm)</label>
-                  <input
-                    type="number"
-                    step="0.1"
-                    placeholder="選填"
-                    value={hipCm}
-                    onChange={(e) => setHipCm(e.target.value)}
-                    className="w-full px-2.5 py-2 rounded-xl bg-[#FAF7F2] border border-[#EFE9E0] text-xs text-[#3D352E]"
-                  />
-                </div>
-              </div>
+
 
               <input
                 type="text"
