@@ -58,6 +58,14 @@ import {
   Line,
   CartesianGrid
 } from 'recharts';
+import {
+  estimateFibreFromReference,
+  FIBER_SOURCE_LABELS,
+  isValidFiberConfidence,
+  isValidFiberSource,
+  type FiberConfidence,
+  type FiberSource,
+} from './utils/fibreEstimation';
 
 // ============================================================================
 // 1. TIMEZONE & DATE UTILITIES (Strict America/Toronto Local Date)
@@ -379,7 +387,7 @@ function createEmptyDailySummary(dateStr) {
 }
 
 // ============================================================================
-// 3B. TYPESCRIPT DOMAIN INTERFACES (Preserving Exact DB_VERSION = 5 Schemas)
+// 3B. TYPESCRIPT DOMAIN INTERFACES (Preserving Exact DB_VERSION = 6 Schemas)
 // ============================================================================
 interface MealTemplateIngredient {
   name: string;
@@ -392,6 +400,9 @@ interface MealTemplateIngredient {
   fatG: number;
   carbsG: number;
   fiberG: number;
+  fiberSource?: FiberSource;
+  fiberConfidence?: FiberConfidence;
+  fiberUpdatedAt?: string;
   sodiumMg: number;
   oilAddedG: number;
   seasonings: string;
@@ -508,6 +519,9 @@ interface FoodItem {
   fatG: number;
   carbsG: number;
   fiberG: number;
+  fiberSource?: FiberSource;
+  fiberConfidence?: FiberConfidence;
+  fiberUpdatedAt?: string;
   sodiumMg: number;
   oilAddedG: number;
   riskTags: string[];
@@ -1065,7 +1079,7 @@ class IndexedDBRepository {
         protein: acc.protein + (Number(item.proteinG) || 0),
         fat: acc.fat + (Number(item.fatG) || 0),
         carbs: acc.carbs + (Number(item.carbsG) || 0),
-        fiber: acc.fiber + (Number(item.fiberG) || 0),
+        fiber: acc.fiber + (item.fiberSource === 'unknown' ? 0 : Number(item.fiberG) || 0),
         sodium: acc.sodium + (Number(item.sodiumMg) || 0),
       }),
       { calories: 0, protein: 0, fat: 0, carbs: 0, fiber: 0, sodium: 0 }
@@ -1195,6 +1209,11 @@ class IndexedDBRepository {
       fatG: parseStrictFiniteNumber(item.fatG, '脂肪', { min: 0 }),
       carbsG: parseStrictFiniteNumber(item.carbsG, '碳水化合物', { min: 0 }),
       fiberG: parseStrictFiniteNumber(item.fiberG ?? 0, '膳食纖維', { min: 0 }),
+      ...(isValidFiberSource(item.fiberSource) ? { fiberSource: item.fiberSource } : {}),
+      ...(isValidFiberConfidence(item.fiberConfidence) ? { fiberConfidence: item.fiberConfidence } : {}),
+      ...(typeof item.fiberUpdatedAt === 'string' && item.fiberUpdatedAt.trim()
+        ? { fiberUpdatedAt: item.fiberUpdatedAt }
+        : {}),
       sodiumMg: parseStrictFiniteNumber(item.sodiumMg ?? 0, '鈉含量', { min: 0 }),
       oilAddedG: parseStrictFiniteNumber(item.oilAddedG ?? 0, '額外用油', { min: 0 }),
       riskTags: Array.isArray(item.riskTags) ? item.riskTags : [],
@@ -1263,6 +1282,11 @@ class IndexedDBRepository {
         fatG: parseStrictFiniteNumber(item.fatG, `${labelPrefix} 脂肪`, { min: 0 }),
         carbsG: parseStrictFiniteNumber(item.carbsG, `${labelPrefix} 碳水化合物`, { min: 0 }),
         fiberG: parseStrictFiniteNumber(item.fiberG ?? 0, `${labelPrefix} 膳食纖維`, { min: 0 }),
+        ...(isValidFiberSource(item.fiberSource) ? { fiberSource: item.fiberSource } : {}),
+        ...(isValidFiberConfidence(item.fiberConfidence) ? { fiberConfidence: item.fiberConfidence } : {}),
+        ...(typeof item.fiberUpdatedAt === 'string' && item.fiberUpdatedAt.trim()
+          ? { fiberUpdatedAt: item.fiberUpdatedAt }
+          : {}),
         sodiumMg: parseStrictFiniteNumber(item.sodiumMg ?? 0, `${labelPrefix} 鈉含量`, { min: 0 }),
         oilAddedG: parseStrictFiniteNumber(item.oilAddedG ?? 0, `${labelPrefix} 額外用油`, {
           min: 0,
@@ -2627,6 +2651,11 @@ class IndexedDBRepository {
         fatG: parseStrictFiniteNumber(fi.fatG, `foodItems[${idx}].fatG`, { min: 0 }),
         carbsG: parseStrictFiniteNumber(fi.carbsG, `foodItems[${idx}].carbsG`, { min: 0 }),
         fiberG: parseStrictFiniteNumber(fi.fiberG, `foodItems[${idx}].fiberG`, { min: 0 }),
+        ...(isValidFiberSource(fi.fiberSource) ? { fiberSource: fi.fiberSource } : {}),
+        ...(isValidFiberConfidence(fi.fiberConfidence) ? { fiberConfidence: fi.fiberConfidence } : {}),
+        ...(typeof fi.fiberUpdatedAt === 'string' && fi.fiberUpdatedAt.trim()
+          ? { fiberUpdatedAt: fi.fiberUpdatedAt }
+          : {}),
         sodiumMg: parseStrictFiniteNumber(fi.sodiumMg, `foodItems[${idx}].sodiumMg`, { min: 0 }),
         oilAddedG: parseStrictFiniteNumber(fi.oilAddedG, `foodItems[${idx}].oilAddedG`, { min: 0 }),
         riskTags: Array.isArray(fi.riskTags) ? fi.riskTags : [],
@@ -3150,7 +3179,7 @@ function normalizeMealTemplateIngredient(ing, idx, prefix = 'ingredient') {
   const method =
     typeof ing.cookingMethod === 'string' && COOKING_METHODS.includes(ing.cookingMethod)
       ? ing.cookingMethod
-      : '生食';
+      : '';
   return {
     name: ing.name.trim(),
     brand: typeof ing.brand === 'string' ? ing.brand.trim() : '',
@@ -3165,6 +3194,11 @@ function normalizeMealTemplateIngredient(ing, idx, prefix = 'ingredient') {
     fatG: parseStrictFiniteNumber(ing.fatG, `${prefix}[${idx + 1}] 脂肪`, { min: 0 }),
     carbsG: parseStrictFiniteNumber(ing.carbsG, `${prefix}[${idx + 1}] 碳水`, { min: 0 }),
     fiberG: parseStrictFiniteNumber(ing.fiberG ?? 0, `${prefix}[${idx + 1}] 膳食纖維`, { min: 0 }),
+    ...(isValidFiberSource(ing.fiberSource) ? { fiberSource: ing.fiberSource } : {}),
+    ...(isValidFiberConfidence(ing.fiberConfidence) ? { fiberConfidence: ing.fiberConfidence } : {}),
+    ...(typeof ing.fiberUpdatedAt === 'string' && ing.fiberUpdatedAt.trim()
+      ? { fiberUpdatedAt: ing.fiberUpdatedAt }
+      : {}),
     sodiumMg: parseStrictFiniteNumber(ing.sodiumMg ?? 0, `${prefix}[${idx + 1}] 鈉`, { min: 0 }),
     oilAddedG: parseStrictFiniteNumber(ing.oilAddedG ?? 0, `${prefix}[${idx + 1}] 額外用油`, {
       min: 0,
@@ -3217,15 +3251,19 @@ function normalizeMealTemplatesArray(rawTemplates, now = new Date().toISOString(
  */
 function computeMealTemplateTotals(ingredients) {
   const totals = (ingredients || []).reduce(
-    (acc, item) => ({
-      calories: acc.calories + (Number(item.calories) || 0),
-      protein: acc.protein + (Number(item.proteinG) || 0),
-      fat: acc.fat + (Number(item.fatG) || 0),
-      carbs: acc.carbs + (Number(item.carbsG) || 0),
-      fiber: acc.fiber + (Number(item.fiberG) || 0),
-      sodium: acc.sodium + (Number(item.sodiumMg) || 0),
-    }),
-    { calories: 0, protein: 0, fat: 0, carbs: 0, fiber: 0, sodium: 0 }
+    (acc, item) => {
+      const isUnknownFiber = item?.fiberSource === 'unknown';
+      return {
+        calories: acc.calories + (Number(item.calories) || 0),
+        protein: acc.protein + (Number(item.proteinG) || 0),
+        fat: acc.fat + (Number(item.fatG) || 0),
+        carbs: acc.carbs + (Number(item.carbsG) || 0),
+        fiber: acc.fiber + (isUnknownFiber ? 0 : Number(item.fiberG) || 0),
+        unknownFiberCount: acc.unknownFiberCount + (isUnknownFiber ? 1 : 0),
+        sodium: acc.sodium + (Number(item.sodiumMg) || 0),
+      };
+    },
+    { calories: 0, protein: 0, fat: 0, carbs: 0, fiber: 0, unknownFiberCount: 0, sodium: 0 }
   );
   return {
     calories: Math.round(totals.calories),
@@ -3233,6 +3271,7 @@ function computeMealTemplateTotals(ingredients) {
     fatG: Math.round(totals.fat * 10) / 10,
     carbsG: Math.round(totals.carbs * 10) / 10,
     fiberG: Math.round(totals.fiber * 10) / 10,
+    unknownFiberCount: totals.unknownFiberCount,
     sodiumMg: Math.round(totals.sodium),
   };
 }
@@ -5062,7 +5101,7 @@ function DashboardProvider({ children }) {
     showToast(`已刪除「${item.name}」並重新計算`);
   };
 
-  // --- Custom Meal Templates Actions (Stored in profile.favoriteMealTemplates; DB_VERSION stays 5) ---
+  // --- Custom Meal Templates Actions (Stored in profile.favoriteMealTemplates; DB_VERSION stays 6) ---
   const saveMealTemplates = async (nextTemplates, toastMsg) => {
     if (!profile) return;
     const normalized = normalizeMealTemplatesArray(nextTemplates);
@@ -5079,26 +5118,76 @@ function DashboardProvider({ children }) {
     if (!template || !Array.isArray(template.ingredients) || template.ingredients.length === 0) {
       return;
     }
-    const itemsToInsert = template.ingredients.map((ing) => ({
-      mealType,
-      name: ing.name,
-      brand: ing.brand || '',
-      portionValue: ing.portionValue,
-      portionUnit: ing.portionUnit || 'g',
-      cookingMethod: ing.cookingMethod || '生食',
-      oilAddedG: ing.oilAddedG ?? 0,
-      seasonings: ing.seasonings || '',
-      calories: ing.calories,
-      proteinG: ing.proteinG,
-      fatG: ing.fatG,
-      carbsG: ing.carbsG,
-      fiberG: ing.fiberG ?? 0,
-      sodiumMg: ing.sodiumMg ?? 0,
-      riskTags: Array.isArray(ing.riskTags) ? [...ing.riskTags] : [],
-      photoDataUrl: null,
-      isEstimated: false,
-      uncertaintyNote: '',
-    }));
+    const nowIso = new Date().toISOString();
+    const itemsToInsert = template.ingredients.map((ing) => {
+      const hasValidMeta = isValidFiberSource(ing.fiberSource);
+      let resolvedFiberG = ing.fiberG ?? 0;
+      let resolvedFiberSource: FiberSource;
+      let resolvedFiberConfidence: FiberConfidence;
+      let resolvedFiberUpdatedAt =
+        typeof ing.fiberUpdatedAt === 'string' ? ing.fiberUpdatedAt : nowIso;
+
+      if (hasValidMeta) {
+        resolvedFiberSource = ing.fiberSource as FiberSource;
+        resolvedFiberConfidence = isValidFiberConfidence(ing.fiberConfidence)
+          ? ing.fiberConfidence
+          : resolvedFiberSource === 'unknown'
+          ? 'low'
+          : 'high';
+        if (resolvedFiberSource === 'unknown') {
+          resolvedFiberG = 0;
+        }
+      } else {
+        // Old template without Fibre metadata: treat generated food log entry as a new record
+        const explicitCookingMethod =
+          typeof ing.cookingMethod === 'string' && COOKING_METHODS.includes(ing.cookingMethod)
+            ? ing.cookingMethod
+            : undefined;
+        const est = estimateFibreFromReference({
+          name: ing.name,
+          portionValue: Number(ing.portionValue),
+          portionUnit: ing.portionUnit || 'g',
+          cookingMethod: explicitCookingMethod,
+        });
+        if (est.matched && est.fiberG !== null) {
+          resolvedFiberG = est.fiberG;
+          resolvedFiberSource = 'database';
+          resolvedFiberConfidence = est.fiberConfidence;
+        } else {
+          resolvedFiberG = 0;
+          resolvedFiberSource = 'unknown';
+          resolvedFiberConfidence = 'low';
+        }
+        resolvedFiberUpdatedAt = nowIso;
+      }
+
+      return {
+        mealType,
+        name: ing.name,
+        brand: ing.brand || '',
+        portionValue: ing.portionValue,
+        portionUnit: ing.portionUnit || 'g',
+        cookingMethod:
+          typeof ing.cookingMethod === 'string' && COOKING_METHODS.includes(ing.cookingMethod)
+            ? ing.cookingMethod
+            : '',
+        oilAddedG: ing.oilAddedG ?? 0,
+        seasonings: ing.seasonings || '',
+        calories: ing.calories,
+        proteinG: ing.proteinG,
+        fatG: ing.fatG,
+        carbsG: ing.carbsG,
+        fiberG: resolvedFiberG,
+        fiberSource: resolvedFiberSource,
+        fiberConfidence: resolvedFiberConfidence,
+        fiberUpdatedAt: resolvedFiberUpdatedAt,
+        sodiumMg: ing.sodiumMg ?? 0,
+        riskTags: Array.isArray(ing.riskTags) ? [...ing.riskTags] : [],
+        photoDataUrl: null,
+        isEstimated: false,
+        uncertaintyNote: '',
+      };
+    });
 
     try {
       const { items: addedItems, summary: updatedSummary } =
@@ -5798,10 +5887,26 @@ function HomeTab({ onOpenSettings }) {
         {/* Auxiliary Row: Fiber, Sodium & Interactive Water Tracker */}
         <div className="mt-4 pt-3.5 border-t border-[#EFE9E0] grid grid-cols-3 gap-2">
           <div className="bg-[#FAF7F2] rounded-2xl p-2.5 text-center">
-            <p className="text-[11px] text-[#7D7066]">膳食纖維</p>
-            <p className="text-xs font-semibold text-[#3D352E] mt-0.5">
-              {currentSummary.totalFiberG} / {profile.targetFiberG}g
-            </p>
+            {(() => {
+              const unknownFiberCount = currentFoodItems.filter(
+                (f) => f.isIncluded !== false && f.fiberSource === 'unknown'
+              ).length;
+              return (
+                <>
+                  <p className="text-[11px] text-[#7D7066]">
+                    {unknownFiberCount > 0 ? '已知膳食纖維' : '膳食纖維'}
+                  </p>
+                  <p className="text-xs font-semibold text-[#3D352E] mt-0.5">
+                    {currentSummary.totalFiberG} / {profile.targetFiberG}g
+                  </p>
+                  {unknownFiberCount > 0 && (
+                    <p className="text-[9px] text-[#B57B45] mt-0.5">
+                      {unknownFiberCount} 項未知
+                    </p>
+                  )}
+                </>
+              );
+            })()}
           </div>
           <div className="bg-[#FAF7F2] rounded-2xl p-2.5 text-center">
             <p className="text-[11px] text-[#7D7066]">鈉攝取</p>
@@ -6174,7 +6279,12 @@ function FoodModal({ open, onClose, initialMealType, editingItem, selectedDate, 
   const [proteinG, setProteinG] = useState('');
   const [fatG, setFatG] = useState('');
   const [carbsG, setCarbsG] = useState('');
-  const [fiberG, setFiberG] = useState('0');
+  const [fiberG, setFiberG] = useState('');
+  const [fiberSource, setFiberSource] = useState<FiberSource | undefined>(undefined);
+  const [fiberConfidence, setFiberConfidence] = useState<FiberConfidence | undefined>(undefined);
+  const [fiberAutoEnabled, setFiberAutoEnabled] = useState<boolean>(true);
+  const [fiberTouched, setFiberTouched] = useState<boolean>(false);
+  const [fiberNote, setFiberNote] = useState<string>('');
   const [sodiumMg, setSodiumMg] = useState('0');
   const [riskTags, setRiskTags] = useState([]);
   const [photoDataUrl, setPhotoDataUrl] = useState(null);
@@ -6234,7 +6344,9 @@ function FoodModal({ open, onClose, initialMealType, editingItem, selectedDate, 
     setProteinG(String(round1(base.proteinG * ratio)));
     setFatG(String(round1(base.fatG * ratio)));
     setCarbsG(String(round1(base.carbsG * ratio)));
-    setFiberG(String(round1(base.fiberG * ratio)));
+    if (fiberSource === 'database' || fiberSource === 'label' || fiberSource === 'ai_estimated') {
+      setFiberG(String(round1(base.fiberG * ratio)));
+    }
     setSodiumMg(String(Math.round(base.sodiumMg * ratio)));
   };
 
@@ -6246,7 +6358,20 @@ function FoodModal({ open, onClose, initialMealType, editingItem, selectedDate, 
     if (field === 'proteinG') setProteinG(rawVal);
     if (field === 'fatG') setFatG(rawVal);
     if (field === 'carbsG') setCarbsG(rawVal);
-    if (field === 'fiberG') setFiberG(rawVal);
+    if (field === 'fiberG') {
+      setFiberG(rawVal);
+      setFiberTouched(true);
+      setFiberAutoEnabled(false);
+      if (rawVal.trim() === '') {
+        setFiberSource('unknown');
+        setFiberConfidence('low');
+        setFiberNote('已明確標記為 Unknown（不會自動重新覆寫）。');
+      } else {
+        setFiberSource('manual');
+        setFiberConfidence('high');
+        setFiberNote('手動輸入值（調整份量時不會自動覆寫）。');
+      }
+    }
     if (field === 'sodiumMg') setSodiumMg(rawVal);
 
     const pVal = parseFloat(portionValue);
@@ -6279,7 +6404,19 @@ function FoodModal({ open, onClose, initialMealType, editingItem, selectedDate, 
       setProteinG(String(editingItem.proteinG ?? ''));
       setFatG(String(editingItem.fatG ?? ''));
       setCarbsG(String(editingItem.carbsG ?? ''));
-      setFiberG(String(editingItem.fiberG ?? '0'));
+      const hasLegacyMeta = isValidFiberSource(editingItem.fiberSource);
+      setFiberG(
+        editingItem.fiberSource === 'unknown' ? '' : String(editingItem.fiberG ?? '0')
+      );
+      setFiberSource(hasLegacyMeta ? editingItem.fiberSource : undefined);
+      setFiberConfidence(
+        hasLegacyMeta && isValidFiberConfidence(editingItem.fiberConfidence)
+          ? editingItem.fiberConfidence
+          : undefined
+      );
+      setFiberAutoEnabled(false);
+      setFiberTouched(false);
+      setFiberNote('');
       setSodiumMg(String(editingItem.sodiumMg ?? '0'));
       setRiskTags(editingItem.riskTags || []);
       setPhotoDataUrl(editingItem.photoDataUrl || null);
@@ -6308,7 +6445,12 @@ function FoodModal({ open, onClose, initialMealType, editingItem, selectedDate, 
       setProteinG('');
       setFatG('');
       setCarbsG('');
-      setFiberG('0');
+      setFiberG('');
+      setFiberSource('unknown');
+      setFiberConfidence('low');
+      setFiberAutoEnabled(true);
+      setFiberTouched(false);
+      setFiberNote('');
       setSodiumMg('0');
       setRiskTags([]);
       setPhotoDataUrl(null);
@@ -6321,6 +6463,41 @@ function FoodModal({ open, onClose, initialMealType, editingItem, selectedDate, 
     setShowQuickLibrary(false);
     setIsSubmitting(false);
   }, [open, editingItem, initialMealType]);
+
+  // Phase 3.1 (Round 2): Local Fibre Auto Estimation for new records only when auto-estimation is enabled.
+  // Never overrides manual, label, ai_estimated, or an explicit user Unknown selection.
+  useEffect(() => {
+    if (!open || editingItem || !fiberAutoEnabled) return;
+    const trimmed = name.trim();
+    if (!trimmed) {
+      setFiberG('');
+      setFiberSource('unknown');
+      setFiberConfidence('low');
+      setFiberNote('');
+      return;
+    }
+    const pVal = parseFloat(portionValue);
+    const est = estimateFibreFromReference({
+      name: trimmed,
+      portionValue: pVal,
+      portionUnit,
+      cookingMethod,
+    });
+    if (est.matched && est.fiberG !== null) {
+      setFiberG(String(est.fiberG));
+      setFiberSource('database');
+      setFiberConfidence(est.fiberConfidence);
+      setFiberNote(est.reason);
+      if (baseNutritionRef.current && Number.isFinite(pVal) && pVal > 0) {
+        baseNutritionRef.current.fiberG = est.fiberG;
+      }
+    } else {
+      setFiberG('');
+      setFiberSource('unknown');
+      setFiberConfidence('low');
+      setFiberNote(est.reason);
+    }
+  }, [open, editingItem, fiberAutoEnabled, name, portionValue, portionUnit, cookingMethod]);
 
   if (!open) return null;
 
@@ -6355,7 +6532,19 @@ function FoodModal({ open, onClose, initialMealType, editingItem, selectedDate, 
       setProteinG(String(Math.round((res.proteinG || 0) * 10) / 10));
       setFatG(String(Math.round((res.fatG || 0) * 10) / 10));
       setCarbsG(String(Math.round((res.carbsG || 0) * 10) / 10));
-      setFiberG(String(Math.round((res.fiberG || 0) * 10) / 10));
+      setFiberAutoEnabled(false);
+      setFiberTouched(true);
+      if (res.fiberG != null && Number.isFinite(Number(res.fiberG)) && Number(res.fiberG) >= 0) {
+        setFiberG(String(Math.round(Number(res.fiberG) * 10) / 10));
+        setFiberSource('ai_estimated');
+        setFiberConfidence('low');
+        setFiberNote('由食物照片 AI 估算，請確認數值。');
+      } else {
+        setFiberG('');
+        setFiberSource('unknown');
+        setFiberConfidence('low');
+        setFiberNote('AI 未提供可靠的膳食纖維數值，已標記為 Unknown。');
+      }
       setSodiumMg(String(Math.round(res.sodiumMg || 0)));
       setRiskTags(Array.isArray(res.riskTags) ? res.riskTags.filter((t) => RISK_TAG_OPTIONS.includes(t)) : []);
       setIsEstimated(true);
@@ -6446,6 +6635,17 @@ function FoodModal({ open, onClose, initialMealType, editingItem, selectedDate, 
         cookingMethod,
         seasonings: seasonings.trim(),
         ...parsedFields,
+        fiberG: fiberSource === 'unknown' ? 0 : parsedFields.fiberG,
+        ...(editingItem && !fiberTouched && !isValidFiberSource(editingItem.fiberSource)
+          ? {}
+          : {
+              ...(fiberSource ? { fiberSource } : {}),
+              ...(fiberConfidence ? { fiberConfidence } : {}),
+              fiberUpdatedAt:
+                editingItem && !fiberTouched && editingItem.fiberUpdatedAt
+                  ? editingItem.fiberUpdatedAt
+                  : new Date().toISOString(),
+            }),
         riskTags,
         photoDataUrl,
         isEstimated,
@@ -6753,14 +6953,65 @@ function FoodModal({ open, onClose, initialMealType, editingItem, selectedDate, 
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-[#7D7066] mb-1">膳食纖維 (g)</label>
+                <div className="flex items-center justify-between gap-1 mb-1">
+                  <label className="block text-[11px] text-[#7D7066] whitespace-nowrap">
+                    膳食纖維 (g)
+                  </label>
+                  {fiberSource && (
+                    <span
+                      className={`text-[9px] px-1.5 py-0.5 rounded-full whitespace-nowrap ${
+                        fiberSource === 'database' || fiberSource === 'label'
+                          ? 'bg-[#E9F0EA] text-[#4A5D4E]'
+                          : fiberSource === 'manual'
+                          ? 'bg-[#F3ECE4] text-[#5C4D42]'
+                          : 'bg-[#FDF4EB] text-[#B57B45]'
+                      }`}
+                    >
+                      {FIBER_SOURCE_LABELS[fiberSource]}
+                    </span>
+                  )}
+                </div>
                 <input
                   type="number"
                   step="0.1"
+                  min="0"
+                  placeholder={fiberSource === 'unknown' ? 'Unknown' : '0'}
                   value={fiberG}
                   onChange={(e) => handleManualMacroEdit('fiberG', e.target.value)}
                   className="w-full px-3 py-2 rounded-xl bg-[#FAF7F2] border border-[#EFE9E0] text-xs"
                 />
+                <div className="flex items-center gap-1 mt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (fiberG.trim() !== '') {
+                        setFiberTouched(true);
+                        setFiberAutoEnabled(false);
+                        setFiberSource('label');
+                        setFiberConfidence('high');
+                        setFiberNote('來源：包裝營養標籤。');
+                      }
+                    }}
+                    className="text-[9px] px-1.5 py-0.5 rounded bg-[#FAF7F2] border border-[#EFE9E0] text-[#5C4D42]"
+                  >
+                    標記為標籤
+                  </button>
+                  {!editingItem && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFiberAutoEnabled(true);
+                        setFiberTouched(false);
+                      }}
+                      className="text-[9px] px-1.5 py-0.5 rounded bg-[#FAF7F2] border border-[#EFE9E0] text-[#7D7066]"
+                    >
+                      重新自動比對
+                    </button>
+                  )}
+                </div>
+                {fiberNote && (
+                  <p className="text-[9px] text-[#7D7066] mt-0.5 leading-snug">{fiberNote}</p>
+                )}
               </div>
               <div>
                 <label className="block text-[11px] text-[#7D7066] mb-1">鈉 (mg)</label>
@@ -6933,7 +7184,10 @@ function MealTemplateModal({ open, onClose, editingTemplate, onSaveTemplate }) {
           brand: ing.brand || '',
           portionValue: String(ing.portionValue ?? '1'),
           portionUnit: ing.portionUnit || 'g',
-          cookingMethod: ing.cookingMethod || '生食',
+          cookingMethod:
+            typeof ing.cookingMethod === 'string' && COOKING_METHODS.includes(ing.cookingMethod)
+              ? ing.cookingMethod
+              : '',
           calories: String(ing.calories ?? ''),
           proteinG: String(ing.proteinG ?? ''),
           fatG: String(ing.fatG ?? ''),
@@ -7093,7 +7347,10 @@ function MealTemplateModal({ open, onClose, editingTemplate, onSaveTemplate }) {
                   P {liveTotals.proteinG}g · F {liveTotals.fatG}g · C {liveTotals.carbsG}g
                 </span>
                 <span>
-                  纖 {liveTotals.fiberG}g · 鈉 {liveTotals.sodiumMg}mg
+                  {liveTotals.unknownFiberCount > 0
+                    ? `已知纖 ${liveTotals.fiberG}g（${liveTotals.unknownFiberCount} 項未知）`
+                    : `纖 ${liveTotals.fiberG}g`}{' '}
+                  · 鈉 {liveTotals.sodiumMg}mg
                 </span>
               </div>
             </div>
@@ -7176,6 +7433,7 @@ function MealTemplateModal({ open, onClose, editingTemplate, onSaveTemplate }) {
                       onChange={(e) => updateRow(row._key, 'cookingMethod', e.target.value)}
                       className="w-full px-2 py-1.5 rounded-xl bg-[#FAF7F2] border border-[#EFE9E0] text-xs"
                     >
+                      <option value="">未指定</option>
                       {COOKING_METHODS.map((c) => (
                         <option key={c} value={c}>
                           {c}
